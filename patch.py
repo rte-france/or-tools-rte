@@ -8,6 +8,7 @@ with open('Version.txt', 'r') as f:
     version_minor = int(data[1].split('=')[1])
 newer_than_v9_12 = (version_major, version_minor) >= (9, 12)
 newer_than_v9_13 = (version_major, version_minor) >= (9, 13)
+newer_than_v9_15 = (version_major, version_minor) >= (9, 15)
 
 additions: List[Addition] = []
 replacements: List[Addition] = []
@@ -203,6 +204,42 @@ additions.append(Addition(
     'SANTORINI = math_opt_parameters_pb2.SOLVER_TYPE_SANTORINI\n',
     '    XPRESS = math_opt_parameters_pb2.SOLVER_TYPE_XPRESS\n'
 ))
+
+# v9.15 introduced the bintest framework (examples/*/CMakeBazel.txt) for the
+# sample tests. Some of them reference the test-data files with
+# ${CMAKE_SOURCE_DIR}, which is the TOP-LEVEL source dir. When ortools is built
+# through FetchContent (as this repo does), that is the or-tools-rte root, so the
+# files are not found and the bzl_* sample tests fail. ${PROJECT_SOURCE_DIR} is
+# the ortools root (the most recent project() call), which is what we want.
+if newer_than_v9_15:
+    for _cmake_bazel in (
+        Path.cwd() / 'examples' / 'cpp' / 'CMakeBazel.txt',
+        Path.cwd() / 'examples' / 'python' / 'CMakeBazel.txt',
+    ):
+        replacements.append(Addition(
+            _cmake_bazel,
+            '${CMAKE_SOURCE_DIR}',
+            '${PROJECT_SOURCE_DIR}'))
+
+    # The java samples/tests declare their dependency on the locally built jar
+    # with an open version range (e.g. [9.15.6755,)). Maven range resolution
+    # also queries Maven Central, where the next or-tools pre-release
+    # (10.0.0-rc1) is published. Since it sorts higher, Maven downloads it
+    # instead of using the local jar; being compiled for Java 21 it then fails
+    # the sample compile (class file has wrong version 65.0, should be 55.0).
+    # Pin the dependency to the exact version built in this job, as done for
+    # the native artifacts in pom-full.xml.in.
+    _pom_java_dep_range = (
+        '    <version>[@PROJECT_VERSION_MAJOR@.@PROJECT_VERSION_MINOR@.'
+        '@PROJECT_VERSION_PATCH@@JAVA_RELEASE@,)</version>')
+    for _pom in (
+        Path.cwd() / 'ortools' / 'java' / 'pom-sample.xml.in',
+        Path.cwd() / 'ortools' / 'java' / 'pom-test.xml.in',
+    ):
+        replacements.append(Addition(
+            _pom,
+            _pom_java_dep_range,
+            '    <version>@PROJECT_VERSION@@JAVA_RELEASE@</version>'))
 
 # run patch
 for a in additions:

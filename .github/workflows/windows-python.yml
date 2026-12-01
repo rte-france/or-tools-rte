@@ -94,7 +94,8 @@ jobs:
           XPRESS_DIR="${{ env.pythonLocation }}\Lib\site-packages\xpresslibs"
           cp -r $XPRESS_DIR/lib $XPRESS_DIR/bin
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
-          echo "XPAUTH_PATH=$XPRESS_DIR\license\community-xpauth.xpr" >> $GITHUB_ENV
+          # Since xpress 9.6 the community license ships in the 'xpress' wheel, not 'xpresslibs'
+          echo "XPAUTH_PATH=${{ env.pythonLocation }}\Lib\site-packages\xpress\license\community-xpauth.xpr" >> $GITHUB_ENV
           echo "$XPRESS_DIR/bin" >> $GITHUB_PATH
 
       - name: Check cmake

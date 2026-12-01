@@ -129,7 +129,8 @@ jobs:
           python3 -m pip install "xpress==9.6.2"
           XPRESS_DIR=/usr/local/lib64/python3.11/site-packages/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
-          echo "XPAUTH_PATH=$XPRESS_DIR/license/community-xpauth.xpr" >> $GITHUB_ENV
+          # Since xpress 9.6 the community license ships in the 'xpress' wheel, not 'xpresslibs'
+          echo "XPAUTH_PATH=/usr/local/lib64/python3.11/site-packages/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
           ln -s $XPRESS_DIR/lib/libxprs.so.45 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
