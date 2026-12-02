@@ -4,6 +4,7 @@ extern "C" {
 #include "srs_api.h"
 }
 #include <fstream>
+#include <memory>
 
 namespace operations_research {
 
@@ -119,6 +120,18 @@ void _unittest_verify_constraint(SRSGetter* getter, MPConstraint* c, char type,
       EXPECT_EQ(getter->getConstraintRhs(idx), lb);
       break;
   }
+}
+
+TEST(TestSiriusInterface, CreateSolverByName) {
+  EXPECT_TRUE(MPSolver::SupportsProblemType(MPSolver::SIRIUS_LINEAR_PROGRAMMING));
+  EXPECT_TRUE(MPSolver::SupportsProblemType(
+      MPSolver::SIRIUS_MIXED_INTEGER_PROGRAMMING));
+  const std::unique_ptr<MPSolver> lp(MPSolver::CreateSolver("SIRIUS_LP"));
+  const std::unique_ptr<MPSolver> mip(MPSolver::CreateSolver("SIRIUS"));
+  ASSERT_NE(lp, nullptr);
+  ASSERT_NE(mip, nullptr);
+  EXPECT_FALSE(lp->IsMIP());
+  EXPECT_TRUE(mip->IsMIP());
 }
 
 TEST(TestSiriusInterface, isMIP) {

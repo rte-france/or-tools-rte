@@ -8,6 +8,7 @@ with open('Version.txt', 'r') as f:
     version_minor = int(data[1].split('=')[1])
 newer_than_v9_12 = (version_major, version_minor) >= (9, 12)
 newer_than_v9_13 = (version_major, version_minor) >= (9, 13)
+newer_than_v9_15 = (version_major, version_minor) >= (9, 15)
 
 additions: List[Addition] = []
 replacements: List[Addition] = []
@@ -99,11 +100,12 @@ endif()
 '''))
 
 # add SIRIUS execution in example files
-additions.append(Addition(
-    Path.cwd()/'examples'/'cpp'/'linear_programming.cc',
-    '  RunLinearProgrammingExample("XPRESS_LP");\n',
-    '  RunLinearProgrammingExample("SIRIUS_LP");\n'
-))
+if not newer_than_v9_15:
+    additions.append(Addition(
+        Path.cwd()/'examples'/'cpp'/'linear_programming.cc',
+        '  RunLinearProgrammingExample("XPRESS_LP");\n',
+        '  RunLinearProgrammingExample("SIRIUS_LP");\n'
+    ))
 
 additions.append(Addition(
     Path.cwd()/'examples'/'dotnet'/'cslinearprogramming.cs',
@@ -146,21 +148,67 @@ additions.append(Addition(
 '''))
 
 # add the SIRIUS support in ortools/linear_solver/linear_solver.cc & .h
-additions.append(Addition(
-    Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
-    '''extern MPSolverInterface* BuildXpressInterface(bool mip,
+if newer_than_v9_15:
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'CMakeLists.txt',
+        'if(USE_XPRESS)\n  list(APPEND _SRCS xpress_interface.cc)\nendif()\n',
+        '\nif(USE_SIRIUS)\n  list(APPEND _SRCS sirius_interface.cc)\nendif()\n'))
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        'namespace operations_research {\n',
+        '''
+#if defined(USE_SIRIUS)
+extern MPSolverInterface* BuildSiriusInterface(bool mip, MPSolver* const solver);
+#endif
+'''))
+    replacements.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        '  static auto* const kInstance = new MPSolverInterfaceFactoryRepository();\n',
+        '''  static auto* const kInstance = [] {
+    auto* const repository = new MPSolverInterfaceFactoryRepository();
+#if defined(USE_SIRIUS)
+    repository->Register(
+        [](MPSolver* solver) { return BuildSiriusInterface(false, solver); },
+        MPSolver::SIRIUS_LINEAR_PROGRAMMING);
+    repository->Register(
+        [](MPSolver* solver) { return BuildSiriusInterface(true, solver); },
+        MPSolver::SIRIUS_MIXED_INTEGER_PROGRAMMING);
+#endif
+    return repository;
+  }();
+'''))
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.proto',
+        '    HIGHS_LINEAR_PROGRAMMING = 15;\n',
+        '    SIRIUS_LINEAR_PROGRAMMING = 105;\n'))
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.proto',
+        '    HIGHS_MIXED_INTEGER_PROGRAMMING = 16;\n',
+        '    SIRIUS_MIXED_INTEGER_PROGRAMMING = 106;\n'))
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        '    case MPModelRequest::CPLEX_LINEAR_PROGRAMMING:\n',
+        '    case MPModelRequest::SIRIUS_LINEAR_PROGRAMMING:\n'))
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        '    case MPModelRequest::CPLEX_MIXED_INTEGER_PROGRAMMING:\n',
+        '    case MPModelRequest::SIRIUS_MIXED_INTEGER_PROGRAMMING:\n'))
+else:
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        '''extern MPSolverInterface* BuildXpressInterface(bool mip,
                                                MPSolver* const solver);
 ''',
-    '''#if defined(USE_SIRIUS)
+        '''#if defined(USE_SIRIUS)
 extern MPSolverInterface* BuildSiriusInterface(bool mip, MPSolver* const solver);
 #endif
 '''))
 
-additions.append(Addition(
-    Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
-    '''      return BuildXpressInterface(false, solver);
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        '''      return BuildXpressInterface(false, solver);
 ''',
-    '''#if defined(USE_SIRIUS)
+        '''#if defined(USE_SIRIUS)
 	case MPSolver::SIRIUS_LINEAR_PROGRAMMING:
 		return BuildSiriusInterface(false, solver);
 	case MPSolver::SIRIUS_MIXED_INTEGER_PROGRAMMING:
@@ -168,16 +216,16 @@ additions.append(Addition(
 #endif
 '''))
 
-additions.append(Addition(
-    Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
-    '''#ifdef USE_CPLEX
+    additions.append(Addition(
+        Path.cwd()/'ortools'/'linear_solver'/'linear_solver.cc',
+        '''#ifdef USE_CPLEX
   if (problem_type == CPLEX_LINEAR_PROGRAMMING ||
       problem_type == CPLEX_MIXED_INTEGER_PROGRAMMING) {
     return true;
   }
 #endif
 ''',
-    '''#ifdef USE_SIRIUS
+        '''#ifdef USE_SIRIUS
   if (problem_type == SIRIUS_MIXED_INTEGER_PROGRAMMING) return true;
   if (problem_type == SIRIUS_LINEAR_PROGRAMMING) return true;
 #endif
@@ -205,10 +253,27 @@ additions.append(Addition(
     '  friend class SiriusInterface;\n'))
 
 # Disable "cxx_cpp_variable_intervals_sat" example (fails in windows CI)
-additions.append(Addition(
-    Path.cwd()/'examples'/'cpp'/'CMakeLists.txt',
-    'list(FILTER CXX_SRCS EXCLUDE REGEX ".*/weighted_tardiness_sat.cc")\n',
-    'list(FILTER CXX_SRCS EXCLUDE REGEX ".*/variable_intervals_sat.cc")\n'))
+if newer_than_v9_15:
+    replacements.append(Addition(
+        Path.cwd()/'examples'/'cpp'/'CMakeBazel.txt',
+        '''ortools_cxx_binary(
+  NAME bzl_cc_example_variable_intervals_sat
+  SOURCES variable_intervals_sat.cc
+)
+
+ortools_cxx_bintest(
+  NAME bzl_cc_example_variable_intervals_sat_test
+  SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/variable_intervals_sat_test.bintest
+  ENVIRONMENT BINTEST_variable_intervals_sat=$<TARGET_FILE:bzl_cc_example_variable_intervals_sat>
+)
+
+''',
+        ''))
+else:
+    additions.append(Addition(
+        Path.cwd()/'examples'/'cpp'/'CMakeLists.txt',
+        'list(FILTER CXX_SRCS EXCLUDE REGEX ".*/weighted_tardiness_sat.cc")\n',
+        'list(FILTER CXX_SRCS EXCLUDE REGEX ".*/variable_intervals_sat.cc")\n'))
 
 # MathOpt patch : replace solver declaration
 # TODO: remove this when the following issue is resolved: https://github.com/google/or-tools/discussions/4538
@@ -219,7 +284,7 @@ replacements.append(Addition(
 if newer_than_v9_12:
     additions.append(Addition(
         Path.cwd()/'ortools'/'math_opt'/'core'/'solver_interface.cc',
-        'namespace {}  // namespace\n\n',
+        ('}  // namespace\n\n' if newer_than_v9_15 else 'namespace {}  // namespace\n\n'),
         '''
     #if USE_PDLP
     class PdlpSolver : public SolverInterface {

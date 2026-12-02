@@ -41,4 +41,8 @@ Sirius dependency can be provided through CMAKE_PREFIX_PATH otherwise it will be
 
 Fetching the dependencies the first time can be long, but it will be cached for the next builds.
 
+A failed patch step can leave the fetched OR-Tools source partially modified.
+After updating the patch or changing `ortools_REF`, configure in a new build
+directory so that CMake fetches a clean source tree.
+
 A target `ortools-rte` is created and can be used to build the project. However, it will rebuild ortools.
