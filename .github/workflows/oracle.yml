@@ -75,7 +75,7 @@ jobs:
         run: |
           dnf -y update
           dnf -y install java-1.8.0-openjdk  java-1.8.0-openjdk-devel
-          wget https://dlcdn.apache.org/maven/maven-3/3.8.9/binaries/apache-maven-3.8.9-bin.tar.gz
+          wget https://archive.apache.org/dist/maven/maven-3/3.8.9/binaries/apache-maven-3.8.9-bin.tar.gz
           mkdir /usr/local/maven
           tar xzf apache-maven-3.8.9-bin.tar.gz -C /usr/local/maven/ --strip-components=1
           echo "/usr/local/maven/bin/" >> $GITHUB_PATH
@@ -90,8 +90,8 @@ jobs:
           dnf clean all
           echo "/root/.local/bin" >> $GITHUB_PATH
           echo "$HOME/.local/bin" >> $GITHUB_PATH
-          python3 -m pip install --upgrade pip
-          python3 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
+          python3.9 -m pip install --upgrade pip
+          python3.9 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
 
       - name: Setup cmake
         uses: jwlawson/actions-setup-cmake@v2
@@ -122,11 +122,12 @@ jobs:
 
       - name: Set-up Xpress with pip
         run: |
-          python3 -m pip install "xpress==9.2.7"
-          XPRESS_DIR=/usr/local/lib64/python3.9/site-packages/xpress
+          python3.9 -m pip install "xpress==9.5.8"
+          SITE_PACKAGES=$(python3.9 -c 'import xpresslibs, os; print(os.path.dirname(os.path.dirname(xpresslibs.__file__)))')
+          XPRESS_DIR=$SITE_PACKAGES/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
-          echo "XPAUTH_PATH=$XPRESS_DIR/license/community-xpauth.xpr" >> $GITHUB_ENV
-          ln -s $XPRESS_DIR/lib/libxprs.so.42 $XPRESS_DIR/lib/libxprs.so
+          echo "XPAUTH_PATH=$SITE_PACKAGES/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
+          ln -s $XPRESS_DIR/lib/libxprs.so.44 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
         if: ${{ matrix.sirius == 'ON' }}
@@ -148,6 +149,7 @@ jobs:
             -Dortools_REF=${{ env.OR_REF }} \
             -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }} \
             -DBUILD_PYTHON=${{ matrix.cmake.python }} \
+            -DPython3_EXECUTABLE=/usr/bin/python3.9 \
             -DBUILD_JAVA=${{ matrix.cmake.java }} \
             -DBUILD_DOTNET=${{ matrix.cmake.dotnet }} \
             -DBUILD_EXAMPLES=${{ env.RELEASE_CREATED == 'true' && 'OFF' || 'ON' }} \

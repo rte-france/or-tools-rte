@@ -44,12 +44,13 @@ RUN cd /applis &&\
     python3 -m pip install --upgrade pip &&\
     mkdir xpress &&\
     cd xpress &&\
-    python3 -m pip download --only-binary=:all: --python-version 310  "xpress==9.2.7" &&\
-    unzip xpr*.whl &&\
-    XPRESS_DIR=$PWD/xpress &&\
+    python3 -m pip download --no-deps --only-binary=:all: --python-version 310 "xpress==9.5.8" "xpresslibs==9.5.8" &&\
+    unzip xpress-*.whl &&\
+    unzip xpresslibs-*.whl &&\
+    XPRESS_DIR=$PWD/xpresslibs &&\
     echo "export XPRESSDIR=$XPRESS_DIR" >> /etc/bashrc &&\
-    echo "XPAUTH_PATH=$XPRESS_DIR/license/community-xpauth.xpr" >> /etc/bashrc &&\
-    ln -s $XPRESS_DIR/lib/libxprs.so.42 $XPRESS_DIR/lib/libxprs.so
+    echo "export XPAUTH_PATH=$PWD/xpress/license/community-xpauth.xpr" >> /etc/bashrc &&\
+    ln -s $XPRESS_DIR/lib/libxprs.so.44 $XPRESS_DIR/lib/libxprs.so
 
 FROM base AS devel
 ARG SIRIUS=OFF
@@ -81,5 +82,3 @@ RUN cmake --build build --target install
 FROM build AS test
 RUN cd build &&\
     ctest -V -C Release --output-on-failure
-
-
