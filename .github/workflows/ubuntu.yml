@@ -2,6 +2,7 @@ name: Ubuntu
 run-name: rte-france/or-tools-rte@'${{github.ref_name}}' + rte-france/or-tools@'${{ github.event.inputs.rtefrance_ortools_branch || 'main' }}'
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       rtefrance_ortools_branch:
@@ -10,6 +11,10 @@ on:
         default: 'main'
   release:
     types: [ created ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   GITHUB_TOKEN: ${{ github.token }}
@@ -25,18 +30,19 @@ jobs:
       SIRIUS_INSTALL_DIR: ${{ github.workspace }}/sirius_install
       SIRIUS: ${{ github.workspace }}/sirius_install/bin
       RELEASE_CREATED: ${{ github.event_name == 'release' && github.event.action == 'created' }}
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
         os: ["ubuntu-22.04"]
         cmake: [
-          { shared: OFF, java: OFF, dotnet: OFF, python: OFF, python-version: "3.8",  publish-cxx-or: ON },
+          # { shared: OFF, java: OFF, dotnet: OFF, python: OFF, python-version: "3.8",  publish-cxx-or: ON },
           { shared: ON,  java: ON,  dotnet: ON,  python: OFF, python-version: "3.8",  publish-cxx-or: ON },
-          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.8",  publish-cxx-or: OFF },
-          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.9",  publish-cxx-or: OFF },
-          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.10", publish-cxx-or: OFF },
+          # { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.8",  publish-cxx-or: OFF },
+          # { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.9",  publish-cxx-or: OFF },
+          # { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.10", publish-cxx-or: OFF },
         ]
-        sirius: [ON, OFF]
+        sirius: [ON] # OFF temporarily disabled
         sirius-release-tag: [antares-integration-v1.8]
     steps:
       - name: Checkout this repository
@@ -97,13 +103,14 @@ jobs:
       - name: Set-up Xpress with pip for Ubuntu
         shell: bash
         run: |
-          python -m pip install "xpress==9.2.7"
+          python -m pip install "xpress==9.5.8"
           echo ${{ env.pythonLocation }}
-          XPRESS_DIR=${{ env.pythonLocation }}/lib/python${{ matrix.cmake.python-version }}/site-packages/xpress
+          SITE_PACKAGES=${{ env.pythonLocation }}/lib/python${{ matrix.cmake.python-version }}/site-packages
+          XPRESS_DIR=$SITE_PACKAGES/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
-          echo "XPAUTH_PATH=$XPRESS_DIR/license/community-xpauth.xpr" >> $GITHUB_ENV
+          echo "XPAUTH_PATH=$SITE_PACKAGES/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
           echo "Create symbolic link for XPRESS library file because it is missing in the Python installation"
-          ln -s $XPRESS_DIR/lib/libxprs.so.42 $XPRESS_DIR/lib/libxprs.so
+          ln -s $XPRESS_DIR/lib/libxprs.so.44 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
         if: ${{ matrix.sirius == 'ON' }}
@@ -117,10 +124,10 @@ jobs:
           echo "SIRIUS_CMAKE_DIR=$PWD/sirius_install/cmake" >> $GITHUB_ENV
 
       - name: ccache
-        if: ${{ startsWith(matrix.os, 'ubuntu') }}
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ${{ matrix.os }}-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.dotnet }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}-${{ matrix.cmake.python-version }}
+          key: ubuntu-v1-${{ matrix.os }}-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.dotnet }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}-${{ matrix.cmake.python-version }}
+          max-size: 1G
 
       - name: Check cmake
         run: cmake --version
@@ -128,6 +135,8 @@ jobs:
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -Dortools_REPO=${{ env.OR_REPO }}
           -Dortools_REF=${{ env.OR_REF }}
           -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }}

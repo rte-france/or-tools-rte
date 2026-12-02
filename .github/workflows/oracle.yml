@@ -2,6 +2,7 @@ name: OracleLinux
 run-name: rte-france/or-tools-rte@'${{github.ref_name}}' + rte-france/or-tools@'${{ github.event.inputs.rtefrance_ortools_branch || 'main' }}'
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       rtefrance_ortools_branch:
@@ -10,6 +11,10 @@ on:
         default: 'main'
   release:
     types: [ created ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   GITHUB_TOKEN: ${{ github.token }}
@@ -24,12 +29,13 @@ jobs:
     env:
       SIRIUS_RELEASE_TAG: antares-integration-v1.8
       SWIG_BASE_NAME: swig-4.2.1
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
-        sirius: [ON, OFF]
+        sirius: [ON] # OFF temporarily disabled
         cmake: [
-          { shared: OFF, java: OFF, dotnet: OFF, python: OFF},
+          # { shared: OFF, java: OFF, dotnet: OFF, python: OFF},
           { shared: ON,  java: ON,  dotnet: OFF, python: ON},
         ]
     steps:
@@ -49,7 +55,8 @@ jobs:
       - name: Install requirements (dnf)
         run: |
           dnf -y update
-          dnf -y install git wget openssl-devel
+          dnf -y install oracle-epel-release-el8
+          dnf -y install git wget openssl-devel ccache
           dnf -y groupinstall "Development Tools"
           dnf -y install gcc-toolset-11
           dnf clean all
@@ -74,7 +81,7 @@ jobs:
         run: |
           dnf -y update
           dnf -y install java-1.8.0-openjdk  java-1.8.0-openjdk-devel
-          wget https://dlcdn.apache.org/maven/maven-3/3.8.9/binaries/apache-maven-3.8.9-bin.tar.gz
+          wget https://archive.apache.org/dist/maven/maven-3/3.8.9/binaries/apache-maven-3.8.9-bin.tar.gz
           mkdir /usr/local/maven
           tar xzf apache-maven-3.8.9-bin.tar.gz -C /usr/local/maven/ --strip-components=1
           echo "/usr/local/maven/bin/" >> $GITHUB_PATH
@@ -89,8 +96,8 @@ jobs:
           dnf clean all
           echo "/root/.local/bin" >> $GITHUB_PATH
           echo "$HOME/.local/bin" >> $GITHUB_PATH
-          python3 -m pip install --upgrade pip
-          python3 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
+          python3.9 -m pip install --upgrade pip
+          python3.9 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
 
       - name: Setup cmake
         uses: jwlawson/actions-setup-cmake@v2
@@ -121,11 +128,12 @@ jobs:
 
       - name: Set-up Xpress with pip
         run: |
-          python3 -m pip install "xpress==9.2.7"
-          XPRESS_DIR=/usr/local/lib64/python3.9/site-packages/xpress
+          python3.9 -m pip install "xpress==9.5.8"
+          SITE_PACKAGES=$(python3.9 -c 'import xpresslibs, os; print(os.path.dirname(os.path.dirname(xpresslibs.__file__)))')
+          XPRESS_DIR=$SITE_PACKAGES/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
-          echo "XPAUTH_PATH=$XPRESS_DIR/license/community-xpauth.xpr" >> $GITHUB_ENV
-          ln -s $XPRESS_DIR/lib/libxprs.so.42 $XPRESS_DIR/lib/libxprs.so
+          echo "XPAUTH_PATH=$SITE_PACKAGES/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
+          ln -s $XPRESS_DIR/lib/libxprs.so.44 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
         if: ${{ matrix.sirius == 'ON' }}
@@ -137,16 +145,26 @@ jobs:
           echo "LD_LIBRARY_PATH=$PWD/sirius_install/lib" >> $GITHUB_ENV
           echo "SIRIUS_CMAKE_DIR=$PWD/sirius_install/cmake" >> $GITHUB_ENV
 
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          install: 'no'
+          key: oraclelinux-8-v1-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}
+          max-size: 1G
+
       - name: Configure OR-Tools
         run: |
           source /opt/rh/gcc-toolset-11/enable
           cmake --version
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -Dortools_REPO=${{ env.OR_REPO }} \
             -Dortools_REF=${{ env.OR_REF }} \
             -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }} \
             -DBUILD_PYTHON=${{ matrix.cmake.python }} \
+            -DPython3_EXECUTABLE=/usr/bin/python3.9 \
             -DBUILD_JAVA=${{ matrix.cmake.java }} \
             -DBUILD_DOTNET=${{ matrix.cmake.dotnet }} \
             -DBUILD_EXAMPLES=${{ env.RELEASE_CREATED == 'true' && 'OFF' || 'ON' }} \

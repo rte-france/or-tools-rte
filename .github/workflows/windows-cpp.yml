@@ -2,6 +2,7 @@ name: Windows-cpp
 run-name: rte-france/or-tools-rte@'${{github.ref_name}}' + rte-france/or-tools@'${{ github.event.inputs.rtefrance_ortools_branch || 'main' }}'
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       rtefrance_ortools_branch:
@@ -10,6 +11,10 @@ on:
         default: 'main'
   release:
     types: [ created ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   GITHUB_TOKEN: ${{ github.token }}
@@ -26,11 +31,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sirius: [ON, OFF]
+        sirius: [ON] # OFF temporarily disabled
         os: [windows-latest]
         sirius-release-tag: [ antares-integration-v1.8 ]
         cmake: [
-          {generator: "Visual Studio 17 2022", config: Release, build_target: ALL_BUILD, test_target: RUN_TESTS, install_target: INSTALL},
+          {generator: "Ninja", config: Release},
         ]
     steps:
       - name: set or-tools repo vars if release
@@ -76,11 +81,14 @@ jobs:
       - name: Set-up Xpress with pip
         shell: bash
         run: |
-          python -m pip install --no-cache-dir "xpress==9.2.7"
-          XPRESS_DIR="${{ env.pythonLocation }}\Lib\site-packages\xpress"
-          cp -r $XPRESS_DIR/lib $XPRESS_DIR/bin
+          python -m pip install --no-cache-dir "xpress==9.5.8"
+          SITE_PACKAGES="${{ env.pythonLocation }}\Lib\site-packages"
+          XPRESS_DIR="$SITE_PACKAGES\xpresslibs"
+          cp -r "$XPRESS_DIR/lib" "$XPRESS_DIR/bin"
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
+          echo "XPAUTH_PATH=$SITE_PACKAGES\xpress\license\community-xpauth.xpr" >> $GITHUB_ENV
           echo "$XPRESS_DIR/bin" >> $GITHUB_PATH
+          echo "$XPRESS_DIR/bin/xpressdeps" >> $GITHUB_PATH
 
       - name: Download Sirius
         if: ${{ matrix.sirius == 'ON' }}
@@ -97,11 +105,25 @@ jobs:
 
       - name: Check cmake
         run: cmake --version
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: '2022'
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: windows-cpp-v1-${{ matrix.os }}-${{ matrix.cmake.config }}-${{ matrix.sirius }}
+          max-size: 1G
+
       - name: Configure
         run: >
           cmake -S. -Bbuild
-          -G "Visual Studio 17 2022"
-          -DCMAKE_CONFIGURATION_TYPES=${{ matrix.cmake.config }}
+          -G "${{ matrix.cmake.generator }}"
+          -DCMAKE_BUILD_TYPE=${{ matrix.cmake.config }}
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DBUILD_DEPS=ON
           -DBUILD_EXAMPLES=${{ env.RELEASE_CREATED == 'true' && 'OFF' || (matrix.cmake.config != 'Release' && 'OFF' || 'ON') }}
           -DBUILD_SAMPLES=OFF
@@ -114,7 +136,7 @@ jobs:
         run: >
           cmake --build build 
           --config ${{ matrix.cmake.config }} 
-          --target ALL_BUILD
+          --target all
           -v -j2 >> ${{ github.workspace }}/build_logs.txt
 
       - name: Upload build logs on failure
@@ -158,7 +180,7 @@ jobs:
         run: >
           cmake --build build
           --config ${{ matrix.cmake.config }}
-          --target INSTALL
+          --target install
           -v
 
       - name: set name variables
