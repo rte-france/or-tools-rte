@@ -285,22 +285,33 @@ if newer_than_v9_15:
     # Compiling xpress_solver.cc directly into the test forces the
     # registration. In shared builds the object already lives in libortools.so
     # and adding it here would run the registration twice (CHECK failure).
+    # A generator expression cannot be used here: $<IF:cond,,src> is not a
+    # valid genex (empty branches are dropped when parsing the commas), so
+    # the source list is built at configure time instead.
     replacements.append(Addition(
         Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'CMakeLists.txt',
-        '''  ortools_cxx_test(
+        '''if(USE_XPRESS)
+  ortools_cxx_test(
     NAME
       math_opt_solvers_xpress_solver_test
     SOURCES
       "xpress_solver_test.cc"
 ''',
-        '''  ortools_cxx_test(
+        '''if(USE_XPRESS)
+  # See or-tools-rte patch: in static builds the xpress_solver.cc object
+  # (which carries the MATH_OPT_REGISTER_SOLVER static initializer) is dropped
+  # by the linker, so the solver is never registered. Compile it into the
+  # test to force the registration. In shared builds the object already lives
+  # in libortools.so and adding it here would register the solver twice.
+  set(_xpress_solver_test_sources "xpress_solver_test.cc")
+  if(NOT BUILD_SHARED_LIBS)
+    list(APPEND _xpress_solver_test_sources "xpress_solver.cc")
+  endif()
+  ortools_cxx_test(
     NAME
       math_opt_solvers_xpress_solver_test
     SOURCES
-      "xpress_solver_test.cc"
-      # See or-tools-rte patch: force the XpressSolver translation unit to be
-      # linked in static builds so the solver is registered. See above.
-      $<IF:$<BOOL:${BUILD_SHARED_LIBS}>,,"xpress_solver.cc">
+      ${_xpress_solver_test_sources}
 '''))
 
 # xpress_interface_test (XpressFixtureMIP.Write): Xpress >= 9.6.2 prepends

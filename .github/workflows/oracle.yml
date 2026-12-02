@@ -80,7 +80,7 @@ jobs:
         run: |
           dnf -y update
           dnf -y install java-1.8.0-openjdk  java-1.8.0-openjdk-devel
-          wget https://dlcdn.apache.org/maven/maven-3/3.8.9/binaries/apache-maven-3.8.9-bin.tar.gz
+          wget https://archive.apache.org/dist/maven/maven-3/3.8.9/binaries/apache-maven-3.8.9-bin.tar.gz
           mkdir /usr/local/maven
           tar xzf apache-maven-3.8.9-bin.tar.gz -C /usr/local/maven/ --strip-components=1
           echo "/usr/local/maven/bin/" >> $GITHUB_PATH
@@ -94,8 +94,8 @@ jobs:
           dnf clean all
           echo "/root/.local/bin" >> $GITHUB_PATH
           echo "$HOME/.local/bin" >> $GITHUB_PATH
-          python3 -m pip install --upgrade pip
-          python3 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
+          python3.11 -m pip install --upgrade pip
+          python3.11 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
 
       - name: Setup cmake
         uses: jwlawson/actions-setup-cmake@v2
@@ -126,7 +126,7 @@ jobs:
 
       - name: Set-up Xpress with pip
         run: |
-          python3 -m pip install "xpress==9.6.2"
+          python3.11 -m pip install "xpress==9.6.2"
           XPRESS_DIR=/usr/local/lib64/python3.11/site-packages/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
           # Since xpress 9.6 the community license ships in the 'xpress' wheel, not 'xpresslibs'
@@ -151,6 +151,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -Dortools_REPO=${{ env.OR_REPO }} \
             -Dortools_REF=${{ env.OR_REF }} \
+            -DPython3_EXECUTABLE=$(command -v python3.11) \
             -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }} \
             -DBUILD_PYTHON=${{ matrix.cmake.python }} \
             -DBUILD_JAVA=${{ matrix.cmake.java }} \
