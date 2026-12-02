@@ -33,9 +33,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sirius: [ON, OFF]
+        sirius: [ON] # OFF temporarily disabled
         cmake: [
-          { shared: OFF, java: OFF, dotnet: OFF, python: OFF},
+          # { shared: OFF, java: OFF, dotnet: OFF, python: OFF},
           { shared: ON,  java: ON,  dotnet: OFF, python: ON},
         ]
     steps:

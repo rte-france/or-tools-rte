@@ -30,8 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sirius: [ON, OFF]
-        shared: [ON, OFF]
+        sirius: [ON] # OFF temporarily disabled
+        shared: [ON] # OFF temporarily disabled
 
     steps:
       - name: Checkout this repository

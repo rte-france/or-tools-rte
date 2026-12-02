@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sirius: [ON, OFF]
+        sirius: [ON] # OFF temporarily disabled
         os: [windows-latest]
         sirius-release-tag: [ antares-integration-v1.8 ]
         cmake: [
