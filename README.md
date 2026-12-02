@@ -23,6 +23,7 @@ only by adding extra files and applying some patches.
 ## Customized CI
 The CI runs after applying patches on [RTE's fork of OR-Tools](https://github.com/rte-france/or-tools).  
 Pull requests run the workflows against the fork's `main` branch.
+The C and C++ builds use ccache, with separate caches per platform and build configuration.
 
 Assets are built for different operating systems and development languages.  
 Stable versions are published in the [Releases](https://github.com/rte-france/or-tools-rte/releases) section.  

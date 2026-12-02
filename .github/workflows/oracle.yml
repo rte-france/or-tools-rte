@@ -25,6 +25,7 @@ jobs:
     env:
       SIRIUS_RELEASE_TAG: antares-integration-v1.8
       SWIG_BASE_NAME: swig-4.2.1
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +51,8 @@ jobs:
       - name: Install requirements (dnf)
         run: |
           dnf -y update
-          dnf -y install git wget openssl-devel
+          dnf -y install oracle-epel-release-el8
+          dnf -y install git wget openssl-devel ccache
           dnf -y groupinstall "Development Tools"
           dnf -y install gcc-toolset-11
           dnf clean all
@@ -139,12 +141,21 @@ jobs:
           echo "LD_LIBRARY_PATH=$PWD/sirius_install/lib" >> $GITHUB_ENV
           echo "SIRIUS_CMAKE_DIR=$PWD/sirius_install/cmake" >> $GITHUB_ENV
 
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          install: 'no'
+          key: oraclelinux-8-v1-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}
+          max-size: 1G
+
       - name: Configure OR-Tools
         run: |
           source /opt/rh/gcc-toolset-11/enable
           cmake --version
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -Dortools_REPO=${{ env.OR_REPO }} \
             -Dortools_REF=${{ env.OR_REF }} \
             -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }} \

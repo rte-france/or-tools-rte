@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM centos:centos7 as base
 
 RUN mkdir /applis
@@ -11,7 +12,7 @@ RUN sed -i s/mirror.centos.org/vault.centos.org/g /etc/yum.repos.d/*.repo &&\
     sed -i s/mirror.centos.org/vault.centos.org/g /etc/yum.repos.d/*.repo &&\
     sed -i s/^#.*baseurl=http/baseurl=http/g /etc/yum.repos.d/*.repo &&\
     sed -i s/^mirrorlist=http/#mirrorlist=http/g /etc/yum.repos.d/*.repo &&\
-    yum install -y devtoolset-11 python3-devel python3-pip python3-numpy rh-git227-git &&\
+    yum install -y devtoolset-11 python3-devel python3-pip python3-numpy rh-git227-git ccache &&\
     python3 -m pip install --upgrade pip &&\
     python3 -m pip install dataclasses
 
@@ -61,8 +62,11 @@ ARG OR_REF="stable"
 WORKDIR /home/project
 COPY . .
 FROM devel AS build
+ENV CCACHE_DIR=/root/.ccache CCACHE_MAXSIZE=1G CCACHE_COMPILERCHECK=content CCACHE_COMPRESS=1
 RUN source /opt/rh/rh-git227/enable && \
     cmake -S. -Bbuild \
+    -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+    -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     -Dortools_REPO=${OR_REPO} \
     -Dortools_REF=${OR_REF} \
     -DBUILD_DEPS=ON \
@@ -76,8 +80,11 @@ RUN source /opt/rh/rh-git227/enable && \
     -DUSE_HIGHS=ON \
     -DUSE_PDLP=ON
 
-RUN cmake --build build --target all -j4
-RUN cmake --build build --target install
+RUN --mount=type=cache,target=/root/.ccache \
+    ccache -z && \
+    cmake --build build --target all -j4 && \
+    cmake --build build --target install && \
+    ccache -s
 
 FROM build AS test
 RUN cd build &&\

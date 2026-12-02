@@ -52,9 +52,29 @@ jobs:
           echo "OR_REPO=$OR_REPO" >> $GITHUB_ENV
           echo "OR_REF=$OR_REF" >> $GITHUB_ENV
 
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/centos-ccache
+          key: centos7-ccache-v1-${{ matrix.shared }}-${{ matrix.sirius }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            centos7-ccache-v1-${{ matrix.shared }}-${{ matrix.sirius }}-
+
+      - name: Inject and save Docker ccache
+        uses: reproducible-containers/buildkit-cache-dance@v3
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          cache-map: '{"${{ runner.temp }}/centos-ccache": "/root/.ccache"}'
+
       - name: Build inside docker
         run: |
-          docker build \
+          docker buildx build \
+          --builder ${{ steps.buildx.outputs.name }} \
+          --load \
           --target build \
           -t centos:shared-${{ matrix.shared }}-sirius-${{ matrix.sirius }} \
           --build-arg="SIRIUS=${{ matrix.sirius }}" \
