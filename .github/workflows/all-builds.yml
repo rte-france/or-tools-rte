@@ -12,11 +12,6 @@ on:
     types: [ created ]
 
 jobs:
-  centos:
-    uses: ./.github/workflows/centos.yml
-    with:
-      rtefrance_ortools_branch: ${{ inputs.rtefrance_ortools_branch }}
-
   ubuntu:
     uses: ./.github/workflows/ubuntu.yml
     with:
