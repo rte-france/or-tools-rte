@@ -138,6 +138,7 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -Dortools_REPO=${{ env.OR_REPO }}
           -Dortools_REF=${{ env.OR_REF }}
+          -DPython3_EXECUTABLE=${{ env.pythonLocation }}/bin/python3
           -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }}
           -DBUILD_PYTHON=${{ matrix.cmake.python }}
           -DBUILD_JAVA=${{ matrix.cmake.java }}

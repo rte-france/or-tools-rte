@@ -205,6 +205,41 @@ additions.append(Addition(
     '    XPRESS = math_opt_parameters_pb2.SOLVER_TYPE_XPRESS\n'
 ))
 
+# graph max-flow test: ROOT_DIR is used to locate the test-data files. It was
+# defined with ${CMAKE_SOURCE_DIR}, the TOP-LEVEL source dir, which through
+# FetchContent is the or-tools-rte root (the file is not found and
+# SimpleMaxFlowTest.ProblematicProblemWithMaxCapacity fails).
+# ${PROJECT_SOURCE_DIR} is the ortools root, which is what the test wants.
+replacements.append(Addition(
+    Path.cwd()/'ortools'/'graph'/'CMakeLists.txt',
+    '-DROOT_DIR="${CMAKE_SOURCE_DIR}"',
+    '-DROOT_DIR="${PROJECT_SOURCE_DIR}"'))
+
+# rcpsp python test: the test-data file was located with a path relative to the
+# CWD (../../../ortools/...), which only works when the ortools source tree is
+# exactly three levels above the CWD and named 'ortools'. Through FetchContent
+# the tree is named 'ortools-src', so the file is not found. Anchor the path on
+# the test file itself instead of the CWD.
+replacements.append(Addition(
+    Path.cwd()/'ortools'/'scheduling'/'python'/'rcpsp_test.py',
+    '            filename = f"../../../{data}"',
+    '            filename = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),\n'
+    '                                    "..", "..", "..", data))'))
+
+# check_dependencies: pkg_resources (setuptools) is not always installed (e.g.
+# in the test venv) and the imported name is never used, so make the import
+# optional instead of crashing the test.
+replacements.append(Addition(
+    Path.cwd()/'examples'/'contrib'/'check_dependencies.py',
+    'from pkg_resources import parse_version\n',
+    '''try:
+  from pkg_resources import parse_version  # noqa: F401
+except ImportError:
+  # pkg_resources (setuptools) is not always installed (e.g. in the test venv)
+  # and the imported name is not used.
+  pass
+'''))
+
 # v9.15 introduced the bintest framework (examples/*/CMakeBazel.txt) for the
 # sample tests. Some of them reference the test-data files with
 # ${CMAKE_SOURCE_DIR}, which is the TOP-LEVEL source dir. When ortools is built
@@ -240,6 +275,33 @@ if newer_than_v9_15:
             _pom,
             _pom_java_dep_range,
             '    <version>@PROJECT_VERSION@@JAVA_RELEASE@</version>'))
+
+    # math_opt xpress solver test, static builds only: the xpress_solver.cc
+    # object (which carries the MATH_OPT_REGISTER_SOLVER static initializer)
+    # is part of the math_opt_solvers OBJECT library, folded into the static
+    # libortools. The test never references a XpressSolver symbol, so the
+    # linker drops the object and the solver is never registered: every test
+    # fails with "solver type SOLVER_TYPE_XPRESS is not registered".
+    # Compiling xpress_solver.cc directly into the test forces the
+    # registration. In shared builds the object already lives in libortools.so
+    # and adding it here would run the registration twice (CHECK failure).
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'CMakeLists.txt',
+        '''  ortools_cxx_test(
+    NAME
+      math_opt_solvers_xpress_solver_test
+    SOURCES
+      "xpress_solver_test.cc"
+''',
+        '''  ortools_cxx_test(
+    NAME
+      math_opt_solvers_xpress_solver_test
+    SOURCES
+      "xpress_solver_test.cc"
+      # See or-tools-rte patch: force the XpressSolver translation unit to be
+      # linked in static builds so the solver is registered. See above.
+      $<IF:$<BOOL:${BUILD_SHARED_LIBS}>,,"xpress_solver.cc">
+'''))
 
 # run patch
 for a in additions:
