@@ -2,6 +2,7 @@ name: OracleLinux
 run-name: rte-france/or-tools-rte@'${{github.ref_name}}' + rte-france/or-tools@'${{ github.event.inputs.rtefrance_ortools_branch || 'main' }}'
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       rtefrance_ortools_branch:
