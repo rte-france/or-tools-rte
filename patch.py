@@ -303,6 +303,27 @@ if newer_than_v9_15:
       $<IF:$<BOOL:${BUILD_SHARED_LIBS}>,,"xpress_solver.cc">
 '''))
 
+# xpress_interface_test (XpressFixtureMIP.Write): Xpress >= 9.6.2 prepends
+# comment lines (version and timestamp) to the MPS output, which the test
+# does not expect and cannot expect (volatile content). Strip the leading
+# comment lines before comparing.
+replacements.append(Addition(
+    Path.cwd() / 'ortools' / 'linear_solver' / 'xpress_interface_test.cc',
+    '  // clang-format on\n  EXPECT_EQ(tmpBuffer.str(), expectedMps);\n',
+    '''  // clang-format on
+  // or-tools-rte patch: Xpress >= 9.6.2 prepends comment lines (version and
+  // timestamp) to the MPS output. Strip the leading comment lines so the
+  // comparison is not affected by this volatile content.
+  {
+    std::string actualMps = tmpBuffer.str();
+    while (!actualMps.empty() && actualMps.front() == '*') {
+      const size_t newline = actualMps.find('\\n');
+      actualMps = (newline == std::string::npos) ? "" : actualMps.substr(newline + 1);
+    }
+    EXPECT_EQ(actualMps, expectedMps);
+  }
+'''))
+
 # run patch
 for a in additions:
     add_in_file(a.filepath, a.search, a.search+a.add)
