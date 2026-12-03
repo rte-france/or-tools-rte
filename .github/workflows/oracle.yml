@@ -191,15 +191,19 @@ jobs:
           # the java tests load the native library installed under build/install/lib
           # (libortools.so, libGLPK.so.5.0, libhighs.so, absl, protobuf...). Expose
           # that directory to the dynamic loader or every test that imports ortools
-          # fails to load its shared libraries.
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib
+          # fails to load its shared libraries. sirius_install/lib is appended
+          # (harmless when Sirius is off) so libsirius_solver.so also resolves.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
           cd build
           ctest -C Release --output-on-failure  -E "(_xpress|sirius)"
 
       - name: run tests xpress
         env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib
+          # Step-level env replaces the job-level one, so it must carry BOTH
+          # paths: build/install/lib and sirius_install/lib (libsirius_solver.so,
+          # needed by the xpress tests when built with USE_SIRIUS=ON).
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
           cd build
           ctest -V -C Release --output-on-failure  -R "_xpress"
@@ -207,7 +211,7 @@ jobs:
       - name: run test sirius
         if: ${{ matrix.sirius == 'ON' }}
         env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
           cd build
           ctest -V -C Release --output-on-failure -R "_sirius"
