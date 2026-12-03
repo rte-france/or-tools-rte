@@ -30,6 +30,7 @@ jobs:
     env:
       SIRIUS_RELEASE_TAG: antares-integration-v1.8
       SWIG_BASE_NAME: swig-4.2.1
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +56,8 @@ jobs:
       - name: Install requirements (dnf)
         run: |
           dnf -y update
-          dnf -y install git wget openssl-devel
+          dnf -y install oracle-epel-release-el8
+          dnf -y install git wget openssl-devel ccache
           dnf -y groupinstall "Development Tools"
           dnf -y install gcc-toolset-11
           dnf clean all
@@ -90,12 +92,13 @@ jobs:
         run: |
           export PATH=/root/.local/bin:$PATH
           dnf -y update
-          dnf -y install python3.11-devel python3.11-pip python3.11-numpy
+          dnf -y install python39-devel python39-pip python39-numpy
+          dnf remove python3.11
           dnf clean all
           echo "/root/.local/bin" >> $GITHUB_PATH
           echo "$HOME/.local/bin" >> $GITHUB_PATH
-          python3.11 -m pip install --upgrade pip
-          python3.11 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
+          python3.9 -m pip install --upgrade pip
+          python3.9 -m pip install protobuf mypy-protobuf absl-py setuptools wheel pandas virtualenv
 
       - name: Setup cmake
         uses: jwlawson/actions-setup-cmake@v2
@@ -126,11 +129,12 @@ jobs:
 
       - name: Set-up Xpress with pip
         run: |
-          python3.11 -m pip install "xpress==9.6.2"
-          XPRESS_DIR=/usr/local/lib64/python3.11/site-packages/xpresslibs
+          python3.9 -m pip install "xpress==9.6.2"
+          SITE_PACKAGES=$(python3.9 -c 'import xpresslibs, os; print(os.path.dirname(os.path.dirname(xpresslibs.__file__)))')
+          XPRESS_DIR=$SITE_PACKAGES/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
           # Since xpress 9.6 the community license ships in the 'xpress' wheel, not 'xpresslibs'
-          echo "XPAUTH_PATH=/usr/local/lib64/python3.11/site-packages/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
+          echo "XPAUTH_PATH=$SITE_PACKAGES/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
           ln -s $XPRESS_DIR/lib/libxprs.so.45 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
@@ -143,15 +147,24 @@ jobs:
           echo "LD_LIBRARY_PATH=$PWD/sirius_install/lib" >> $GITHUB_ENV
           echo "SIRIUS_CMAKE_DIR=$PWD/sirius_install/cmake" >> $GITHUB_ENV
 
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          install: 'no'
+          key: oraclelinux-8-v1-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}
+          max-size: 1G
+
       - name: Configure OR-Tools
         run: |
           source /opt/rh/gcc-toolset-11/enable
           cmake --version
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -Dortools_REPO=${{ env.OR_REPO }} \
             -Dortools_REF=${{ env.OR_REF }} \
-            -DPython3_EXECUTABLE=$(command -v python3.11) \
+            -DPython3_EXECUTABLE=$(command -v python3.9) \
             -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }} \
             -DBUILD_PYTHON=${{ matrix.cmake.python }} \
             -DBUILD_JAVA=${{ matrix.cmake.java }} \
@@ -173,17 +186,28 @@ jobs:
           cmake --build build --config Release --target all install -j4
 
       - name: run tests not xpress
+        env:
+          # The python tests run in a venv where the built wheel is pip-installed and
+          # the java tests load the native library installed under build/install/lib
+          # (libortools.so, libGLPK.so.5.0, libhighs.so, absl, protobuf...). Expose
+          # that directory to the dynamic loader or every test that imports ortools
+          # fails to load its shared libraries.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib
         run: |
           cd build
           ctest -C Release --output-on-failure  -E "(_xpress|sirius)"
 
       - name: run tests xpress
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib
         run: |
           cd build
           ctest -V -C Release --output-on-failure  -R "_xpress"
 
       - name: run test sirius
         if: ${{ matrix.sirius == 'ON' }}
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib
         run: |
           cd build
           ctest -V -C Release --output-on-failure -R "_sirius"
@@ -213,7 +237,7 @@ jobs:
         if: ${{ matrix.cmake.python == 'ON' }}
         id: wheel
         run: |
-          MY_DIR="ortools_python-3.11${{ steps.names.outputs.appendix }}"
+          MY_DIR="ortools_python-3.9${{ steps.names.outputs.appendix }}"
           mkdir $MY_DIR
           cp ./build/_deps/ortools-build/python/dist/*.whl $MY_DIR
           ARCHIVE_NAME="${MY_DIR}.zip"

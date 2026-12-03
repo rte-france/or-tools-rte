@@ -276,43 +276,82 @@ if newer_than_v9_15:
             _pom_java_dep_range,
             '    <version>@PROJECT_VERSION@@JAVA_RELEASE@</version>'))
 
-    # math_opt xpress solver test, static builds only: the xpress_solver.cc
-    # object (which carries the MATH_OPT_REGISTER_SOLVER static initializer)
-    # is part of the math_opt_solvers OBJECT library, folded into the static
-    # libortools. The test never references a XpressSolver symbol, so the
-    # linker drops the object and the solver is never registered: every test
-    # fails with "solver type SOLVER_TYPE_XPRESS is not registered".
-    # Compiling xpress_solver.cc directly into the test forces the
-    # registration. In shared builds the object already lives in libortools.so
-    # and adding it here would run the registration twice (CHECK failure).
-    # A generator expression cannot be used here: $<IF:cond,,src> is not a
-    # valid genex (empty branches are dropped when parsing the commas), so
-    # the source list is built at configure time instead.
+    # The cgc sample library is declared TYPE SHARED even in static builds.
+    # Its shared library then embeds its own copy of the or-tools objects it
+    # uses (constraint_solver.cc among them) while the sample executable
+    # links the static libortools separately: the same translation unit ends
+    # up both in libbzl_cc_example_cgc.so and in the executable, and the
+    # absl static flags it defines (cp_trace_propagation) are registered
+    # twice, aborting the bintest with "Something is wrong with flag".
+    # Dropping TYPE SHARED makes the sample library follow BUILD_SHARED_LIBS.
     replacements.append(Addition(
-        Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'CMakeLists.txt',
-        '''if(USE_XPRESS)
-  ortools_cxx_test(
-    NAME
-      math_opt_solvers_xpress_solver_test
-    SOURCES
-      "xpress_solver_test.cc"
-''',
-        '''if(USE_XPRESS)
-  # See or-tools-rte patch: in static builds the xpress_solver.cc object
-  # (which carries the MATH_OPT_REGISTER_SOLVER static initializer) is dropped
-  # by the linker, so the solver is never registered. Compile it into the
-  # test to force the registration. In shared builds the object already lives
-  # in libortools.so and adding it here would register the solver twice.
-  set(_xpress_solver_test_sources "xpress_solver_test.cc")
+        Path.cwd() / 'examples' / 'cpp' / 'CMakeBazel.txt',
+        '''ortools_cxx_library(
+  NAME bzl_cc_example_cgc
+  SOURCES
+    cgc.cc
+    cgc.h
+    cgc_data.h
+  TYPE SHARED
+)''',
+        '''ortools_cxx_library(
+  NAME bzl_cc_example_cgc
+  SOURCES
+    cgc.cc
+    cgc.h
+    cgc_data.h
+)'''))
+
+# Static builds: the objects that register the solver factories
+# (linear_solver/*_interface.cc, math_opt/solvers/*_solver.cc) live in
+# OBJECT libraries folded into the static libortools. A test binary that
+# does not reference a given factory symbol makes the linker drop that
+# object, so the static initializers calling
+# MPSolverInterfaceFactoryRepository::Register() / the math_opt solver
+# registration never run and the test aborts with "No factory registered
+# for problem type ...". Linking the object libraries into every test
+# forces the registration. In shared builds the objects already live in
+# libortools.so, where they are loaded unconditionally.
+if newer_than_v9_15:
+    _test_link = '''  target_link_libraries(${TEST_NAME} PRIVATE
+    ${PROJECT_NAMESPACE}::ortools
+    ${PROJECT_NAMESPACE}::base_gmock
+    ${TEST_LINK_LIBRARIES}
+  )'''
+else:
+    _test_link = '''  target_link_libraries(${TEST_NAME} PRIVATE
+    ${PROJECT_NAMESPACE}::ortools
+    ${TEST_LINK_LIBRARIES}
+  )'''
+replacements.append(Addition(
+    Path.cwd()/'cmake'/'cpp.cmake',
+    _test_link,
+    _test_link + '''
+  # or-tools-rte patch: in static builds the objects that register the
+  # solver factories are dropped by the linker when the test does not
+  # reference them, so the factories are never registered. Link the object
+  # libraries to force the registration (see the patch notes).
   if(NOT BUILD_SHARED_LIBS)
-    list(APPEND _xpress_solver_test_sources "xpress_solver.cc")
-  endif()
-  ortools_cxx_test(
-    NAME
-      math_opt_solvers_xpress_solver_test
-    SOURCES
-      ${_xpress_solver_test_sources}
-'''))
+    target_link_libraries(${TEST_NAME} PRIVATE
+      $<TARGET_OBJECTS:${PROJECT_NAME}_linear_solver>
+      $<TARGET_OBJECTS:${PROJECT_NAME}_math_opt_solvers>)
+  endif()'''))
+
+# Same fix for the sample/bintest executables, which abort the same way
+# when a bintest drives a solver that was never registered (strawberry
+# column generation uses GLOP, linear_solver_protocol_buffers uses SCIP).
+# The ortools_cxx_binary() function only exists since v9.15.
+if newer_than_v9_15:
+    replacements.append(Addition(
+        Path.cwd()/'cmake'/'cpp.cmake',
+        '  target_link_libraries(${BINARY_NAME} PRIVATE ${PROJECT_NAMESPACE}::ortools ${BINARY_LINK_LIBRARIES})',
+        '''  target_link_libraries(${BINARY_NAME} PRIVATE ${PROJECT_NAMESPACE}::ortools ${BINARY_LINK_LIBRARIES})
+  # or-tools-rte patch: same as in ortools_cxx_test above.
+  if(NOT BUILD_SHARED_LIBS)
+    target_link_libraries(${BINARY_NAME} PRIVATE
+      $<TARGET_OBJECTS:${PROJECT_NAME}_linear_solver>
+      $<TARGET_OBJECTS:${PROJECT_NAME}_math_opt_solvers>)
+  endif()'''))
 
 # xpress_interface_test (XpressFixtureMIP.Write): Xpress >= 9.6.2 prepends
 # comment lines (version and timestamp) to the MPS output, which the test
@@ -334,6 +373,227 @@ replacements.append(Addition(
     EXPECT_EQ(actualMps, expectedMps);
   }
 '''))
+
+# math_opt elemental python bindings: MSVC fails to resolve the type aliases
+# (AttrType, ValueType, Key) declared in the body of the attribute
+# registration ForEach callback's generic lambda when they are used as
+# template arguments inside the nested lambdas (error C2923: 'Key' is not a
+# valid template type argument). Backport of google/or-tools commit
+# 789b146409 ("math_opt: fix python elemental build on windows"): the
+# registration logic is moved to a dedicated function template, where the
+# aliases are at function template scope and MSVC resolves them correctly.
+if newer_than_v9_15:
+    _elemental_cc = Path.cwd() / 'ortools' / 'math_opt' / 'elemental' / 'python' / 'elemental.cc'
+    replacements.append(Addition(
+        _elemental_cc,
+        '''  // Export attribute operations.
+  ForEach(
+      // NOLINTNEXTLINE(clang-diagnostic-pre-c++20-compat)
+      [&elemental]<typename Descriptor>(const Descriptor&) {
+        using AttrType = typename Descriptor::AttrType;
+        using ValueType = typename Descriptor::ValueType;
+        using Key = AttrKeyFor<AttrType>;
+
+        elemental.def("clear_attr", &Elemental::AttrClear<AttrType>,
+                      arg("attr"));
+
+        // Get:
+        elemental.def(
+            "get_attr",
+            [](const Elemental& e, AttrType attr, const Key& key) {
+              return ThrowIfError(
+                  e.GetAttr<Elemental::StatusPolicy>(attr, key));
+            },
+            arg("attr"), arg("key"));
+        elemental.def(
+            "get_attrs",
+            [](const Elemental& e, const AttrType a,
+               py::array_t<int64_t> keys) {
+              return MapToArray<ValueType>(
+                  AttrKeyArrayView<Key>(keys), [&](Key key) {
+                    return ThrowIfError(
+                        e.GetAttr<Elemental::StatusPolicy>(a, key));
+                  });
+            },
+            arg("attr"), arg("keys"));
+
+        // Set:
+        elemental.def(
+            "set_attr",
+            [](Elemental& e, AttrType attr, const Key& key,
+               const ValueTypeFor<AttrType> value) {
+              return ThrowIfError(
+                  e.SetAttr<Elemental::StatusPolicy>(attr, key, value));
+            },
+            arg("attr"), arg("key"), arg("value"));
+        elemental.def(
+            "set_attrs",
+            [](Elemental& e, AttrType attr, const py::array_t<int64_t>& keys,
+               const py::array_t<ValueType>& values) {
+              const AttrKeyArrayView<Key> keys_view(keys);
+              // We need to check for duplicates and existence first, as we
+              // don't want to end up with a partially mutated state on error.
+              ThrowIfError(CheckForDuplicates(keys_view));
+              ThrowIfError(CheckForElementExistence(e, attr, keys_view));
+              const auto values_view = values.template unchecked<1>();
+              const int64_t num_elements = keys_view.size();
+              for (int i = 0; i < num_elements; ++i) {
+                e.SetAttr<Elemental::UBPolicy>(attr, keys_view[i],
+                                               values_view[i]);
+              }
+            },
+            arg("attr"), arg("key"), arg("value"));
+
+        // IsNonDefault:
+        elemental.def(
+            "is_attr_non_default",
+            [](const Elemental& e, AttrType attr, const Key& key) {
+              return ThrowIfError(
+                  e.AttrIsNonDefault<Elemental::StatusPolicy>(attr, key));
+            },
+            arg("attr"), arg("key"));
+        elemental.def(
+            "bulk_is_attr_non_default",
+            [](const Elemental& e, AttrType attr,
+               const py::array_t<int64_t>& keys) {
+              return MapToArray<bool>(
+                  AttrKeyArrayView<Key>(keys), [&](Key key) {
+                    return ThrowIfError(
+                        e.AttrIsNonDefault<Elemental::StatusPolicy>(attr, key));
+                  });
+            },
+            arg("attr"), arg("key"));
+        if constexpr (GetAttrKeySize<AttrType>() >= 1) {
+          elemental.def("slice_attr", &slice_attr<AttrType>);
+          elemental.def("get_attr_slice_size", &get_attr_slice_size<AttrType>);
+        }
+
+        // NumNonDefaults:
+        elemental.def("get_attr_num_non_defaults",
+                      &Elemental::AttrNumNonDefaults<AttrType>, arg("attr"));
+
+        // GetNonDefaults:
+        elemental.def(
+            "get_attr_non_defaults",
+            [](const Elemental& e, AttrType attr) {
+              const std::vector<AttrKeyFor<AttrType>> non_defaults =
+                  e.AttrNonDefaults(attr);
+              return ConvertAttrKeysToNpArray(
+                  absl::MakeConstSpan(non_defaults));
+            },
+            arg("attr"));
+      },
+      AllAttrTypeDescriptors{});''',
+        '''
+  // Export attribute operations.
+  ForEach(
+      [&elemental]<typename Descriptor>(const Descriptor&) {
+        RegisterAttrOperations<Descriptor>(elemental);
+      },
+      AllAttrTypeDescriptors{});'''))
+    additions.append(Addition(
+        _elemental_cc,
+        '  return ThrowIfError(DynamicGetSliceSize(e, attr, key_index, element_id));\n}',
+        '''
+
+template <typename Descriptor>
+void RegisterAttrOperations(
+    py::class_<Elemental, std::unique_ptr<Elemental>>& elemental) {
+  using AttrType = typename Descriptor::AttrType;
+  using ValueType = typename Descriptor::ValueType;
+  using Key = AttrKeyFor<AttrType>;
+
+  elemental.def("clear_attr", &Elemental::AttrClear<AttrType>,
+                arg("attr"));
+
+  // Get:
+  elemental.def(
+      "get_attr",
+      [](const Elemental& e, AttrType attr, const Key& key) {
+        return ThrowIfError(
+            e.GetAttr<Elemental::StatusPolicy>(attr, key));
+      },
+      arg("attr"), arg("key"));
+  elemental.def(
+      "get_attrs",
+      [](const Elemental& e, const AttrType a,
+         py::array_t<int64_t> keys) {
+        return MapToArray<ValueType>(
+            AttrKeyArrayView<Key>(keys), [&](Key key) {
+              return ThrowIfError(
+                  e.GetAttr<Elemental::StatusPolicy>(a, key));
+            });
+      },
+      arg("attr"), arg("keys"));
+
+  // Set:
+  elemental.def(
+      "set_attr",
+      [](Elemental& e, AttrType attr, const Key& key,
+         const ValueTypeFor<AttrType> value) {
+        return ThrowIfError(
+            e.SetAttr<Elemental::StatusPolicy>(attr, key, value));
+      },
+      arg("attr"), arg("key"), arg("value"));
+  elemental.def(
+      "set_attrs",
+      [](Elemental& e, AttrType attr, const py::array_t<int64_t>& keys,
+         const py::array_t<ValueType>& values) {
+        const AttrKeyArrayView<Key> keys_view(keys);
+        // We need to check for duplicates and existence first, as we
+        // don't want to end up with a partially mutated state on error.
+        ThrowIfError(CheckForDuplicates(keys_view));
+        ThrowIfError(CheckForElementExistence(e, attr, keys_view));
+        const auto values_view = values.template unchecked<1>();
+        const int64_t num_elements = keys_view.size();
+        for (int i = 0; i < num_elements; ++i) {
+          e.SetAttr<Elemental::UBPolicy>(attr, keys_view[i],
+                                         values_view[i]);
+        }
+      },
+      arg("attr"), arg("key"), arg("value"));
+
+  // IsNonDefault:
+  elemental.def(
+      "is_attr_non_default",
+      [](const Elemental& e, AttrType attr, const Key& key) {
+        return ThrowIfError(
+            e.AttrIsNonDefault<Elemental::StatusPolicy>(attr, key));
+      },
+      arg("attr"), arg("key"));
+  elemental.def(
+      "bulk_is_attr_non_default",
+      [](const Elemental& e, AttrType attr,
+         const py::array_t<int64_t>& keys) {
+        return MapToArray<bool>(
+            AttrKeyArrayView<Key>(keys), [&](Key key) {
+              return ThrowIfError(
+                  e.AttrIsNonDefault<Elemental::StatusPolicy>(attr, key));
+            });
+      },
+      arg("attr"), arg("key"));
+  if constexpr (GetAttrKeySize<AttrType>() >= 1) {
+    elemental.def("slice_attr", &slice_attr<AttrType>);
+    elemental.def("get_attr_slice_size", &get_attr_slice_size<AttrType>);
+  }
+
+  // NumNonDefaults:
+  elemental.def("get_attr_num_non_defaults",
+                &Elemental::AttrNumNonDefaults<AttrType>, arg("attr"));
+
+  // GetNonDefaults:
+  elemental.def(
+      "get_attr_non_defaults",
+      [](const Elemental& e, AttrType attr) {
+        const std::vector<AttrKeyFor<AttrType>> non_defaults =
+            e.AttrNonDefaults(attr);
+        return ConvertAttrKeysToNpArray(
+            absl::MakeConstSpan(non_defaults));
+      },
+      arg("attr"));
+}
+'''))
+
 
 # run patch
 for a in additions:
