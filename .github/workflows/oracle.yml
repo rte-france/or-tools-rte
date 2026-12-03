@@ -24,7 +24,7 @@ env:
 jobs:
 
   build:
-    name: sirius=${{ matrix.sirius }} shrd=${{ matrix.cmake.shared }} java=${{ matrix.cmake.java }} python=${{ matrix.cmake.python }}
+    name: sirius=${{ matrix.cmake.sirius }} shrd=${{ matrix.cmake.shared }} java=${{ matrix.cmake.java }} python=${{ matrix.cmake.python }}
     runs-on: ubuntu-latest
     container: 'oraclelinux:8'
     env:
@@ -34,10 +34,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sirius: [ON, OFF]
         cmake: [
-          { shared: OFF, java: OFF, dotnet: OFF, python: OFF},
-          { shared: ON,  java: ON,  dotnet: OFF, python: ON},
+          { shared: OFF, java: OFF, dotnet: OFF, python: OFF, sirius: ON},
+          { shared: ON,  java: ON,  dotnet: OFF, python: ON, sirius: OFF},
         ]
     steps:
       - name: set name variables
@@ -45,7 +44,7 @@ jobs:
         run: |
           SHARED=${{ matrix.cmake.shared }}
           [ $SHARED == "ON" ] && WITH_SHARED="_shared" || WITH_SHARED="_static"
-          SIRIUS=${{ matrix.sirius }}
+          SIRIUS=${{ matrix.cmake.sirius }}
           [ $SIRIUS == "ON" ] && WITH_SIRIUS="_sirius" || WITH_SIRIUS=""
           OS="_oraclelinux-8"
           APPENDIX="${OS}${WITH_SIRIUS}"
@@ -138,7 +137,7 @@ jobs:
           ln -s $XPRESS_DIR/lib/libxprs.so.45 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
-        if: ${{ matrix.sirius == 'ON' }}
+        if: ${{ matrix.cmake.sirius == 'ON' }}
         run: |
           zipfile=oraclelinux-8_sirius-solver.zip
           wget https://github.com/rte-france/sirius-solver/releases/download/${{ env.SIRIUS_RELEASE_TAG }}/$zipfile
@@ -151,7 +150,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           install: 'no'
-          key: oraclelinux-8-v1-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}
+          key: oraclelinux-8-v1-${{ matrix.cmake.shared }}-${{ matrix.cmake.sirius }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}
           max-size: 1G
 
       - name: Configure OR-Tools
@@ -171,7 +170,7 @@ jobs:
             -DBUILD_DOTNET=${{ matrix.cmake.dotnet }} \
             -DBUILD_EXAMPLES=${{ env.RELEASE_CREATED == 'true' && 'OFF' || 'ON' }} \
             -DBUILD_DEPS=ON \
-            -DUSE_SIRIUS=${{ matrix.sirius }} \
+            -DUSE_SIRIUS=${{ matrix.cmake.sirius }} \
             -Dsirius_solver_DIR="${{ env.SIRIUS_CMAKE_DIR }}" \
             -DCMAKE_INSTALL_PREFIX="build/install" \
             -DBUILD_SAMPLES=OFF \
@@ -209,7 +208,7 @@ jobs:
           ctest -V -C Release --output-on-failure  -R "_xpress"
 
       - name: run test sirius
-        if: ${{ matrix.sirius == 'ON' }}
+        if: ${{ matrix.cmake.sirius == 'ON' }}
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
