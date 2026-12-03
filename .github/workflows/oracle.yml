@@ -185,33 +185,31 @@ jobs:
           cmake --build build --config Release --target all install -j4
 
       - name: run tests not xpress
-        env:
-          # The python tests run in a venv where the built wheel is pip-installed and
-          # the java tests load the native library installed under build/install/lib
-          # (libortools.so, libGLPK.so.5.0, libhighs.so, absl, protobuf...). Expose
-          # that directory to the dynamic loader or every test that imports ortools
-          # fails to load its shared libraries. sirius_install/lib is appended
-          # (harmless when Sirius is off) so libsirius_solver.so also resolves.
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
+          # Containerized job: the workspace is mounted at /__w/... inside the
+          # container, while ${{ github.workspace }} resolves to the host path
+          # (/home/runner/work/...), which does not exist in the container. So the
+          # loader path must be set at runtime from $PWD.
+          # build/install/lib holds the shared ortools libs (libortools.so,
+          # libGLPK.so, libhighs.so, absl, protobuf...) needed by the python and
+          # java tests; sirius_install/lib is needed by the tests built with
+          # USE_SIRIUS=ON (both entries are harmless when they do not apply).
+          export LD_LIBRARY_PATH="$PWD/build/install/lib:$PWD/sirius_install/lib"
           cd build
           ctest -C Release --output-on-failure  -E "(_xpress|sirius)"
 
       - name: run tests xpress
-        env:
-          # Step-level env replaces the job-level one, so it must carry BOTH
-          # paths: build/install/lib and sirius_install/lib (libsirius_solver.so,
-          # needed by the xpress tests when built with USE_SIRIUS=ON).
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
+          # Same runtime LD_LIBRARY_PATH as above: $PWD is the container workspace
+          # (/__w/...), ${{ github.workspace }} would be the (nonexistent) host path.
+          export LD_LIBRARY_PATH="$PWD/build/install/lib:$PWD/sirius_install/lib"
           cd build
           ctest -V -C Release --output-on-failure  -R "_xpress"
 
       - name: run test sirius
         if: ${{ matrix.cmake.sirius == 'ON' }}
-        env:
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: |
+          export LD_LIBRARY_PATH="$PWD/build/install/lib:$PWD/sirius_install/lib"
           cd build
           ctest -V -C Release --output-on-failure -R "_sirius"
 
