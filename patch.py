@@ -353,6 +353,23 @@ if newer_than_v9_15:
       $<TARGET_OBJECTS:${PROJECT_NAME}_math_opt_solvers>)
   endif()'''))
 
+# The vector_bin_packing sample main is a legacy raw add_executable (it
+# predates ortools_cxx_binary), so it also misses the factory registrations
+# in static builds. It is the only legacy main registered as a ctest
+# (cxx_packing_vector_bin_packing) and aborts with "No factory registered
+# for problem type sat". Same fix as above; the line is identical in
+# v9.13..v9.15 so no version guard is needed.
+replacements.append(Addition(
+    Path.cwd()/'ortools'/'packing'/'CMakeLists.txt',
+    'target_link_libraries(vector_bin_packing PRIVATE ${PROJECT_NAMESPACE}::ortools)',
+    '''target_link_libraries(vector_bin_packing PRIVATE ${PROJECT_NAMESPACE}::ortools)
+# or-tools-rte patch: same as in ortools_cxx_binary above.
+if(NOT BUILD_SHARED_LIBS)
+  target_link_libraries(vector_bin_packing PRIVATE
+    $<TARGET_OBJECTS:${PROJECT_NAME}_linear_solver>
+    $<TARGET_OBJECTS:${PROJECT_NAME}_math_opt_solvers>)
+endif()'''))
+
 # xpress_interface_test (XpressFixtureMIP.Write): Xpress >= 9.6.2 prepends
 # comment lines (version and timestamp) to the MPS output, which the test
 # does not expect and cannot expect (volatile content). Strip the leading
