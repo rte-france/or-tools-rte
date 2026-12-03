@@ -142,6 +142,15 @@ additions.append(Addition(
     add_executable(test_sirius_interface sirius_interface_test.cc)
     target_compile_features(test_sirius_interface PRIVATE cxx_std_17)
     target_link_libraries(test_sirius_interface PRIVATE ortools::ortools GTest::gtest_main)
+    # or-tools-rte patch: same as in ortools_cxx_test above. In static builds the
+    # linker drops sirius_interface.o from the libortools archive (the test only
+    # reaches the solver through the string-based factory lookup), so the
+    # factory registration never happens. Link the object library to force it in.
+    if(NOT BUILD_SHARED_LIBS)
+      target_link_libraries(test_sirius_interface PRIVATE
+        $<TARGET_OBJECTS:${PROJECT_NAME}_linear_solver>
+        $<TARGET_OBJECTS:${PROJECT_NAME}_math_opt_solvers>)
+    endif()
 
     add_test(NAME cxx_unittests_sirius_interface COMMAND test_sirius_interface)
 '''))
@@ -390,6 +399,19 @@ replacements.append(Addition(
     EXPECT_EQ(actualMps, expectedMps);
   }
 '''))
+
+# math_opt xpress solver test: MipSolutionHintTest checks the Xpress log
+# with GoogleTest's ContainsRegex. gtest's built-in "simple regular
+# expression" engine does not support the capture group here: on Windows
+# the pattern "User solution (.*) stored" fails to compile ("'(' is
+# unsupported") and the test aborts, while libstdc++-based runs accept it.
+# Drop the redundant capture group: it matches the same strings.
+# v9.15 only: the test is not instantiated for Xpress before.
+if newer_than_v9_15:
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'xpress_solver_test.cc',
+        '"User solution (.*) stored"',
+        '"User solution .* stored"'))
 
 # math_opt elemental python bindings: MSVC fails to resolve the type aliases
 # (AttrType, ValueType, Key) declared in the body of the attribute
