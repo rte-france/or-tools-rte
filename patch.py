@@ -400,18 +400,162 @@ replacements.append(Addition(
   }
 '''))
 
-# math_opt xpress solver test: MipSolutionHintTest checks the Xpress log
-# with GoogleTest's ContainsRegex. gtest's built-in "simple regular
-# expression" engine does not support the capture group here: on Windows
-# the pattern "User solution (.*) stored" fails to compile ("'(' is
-# unsupported") and the test aborts, while libstdc++-based runs accept it.
-# Drop the redundant capture group: it matches the same strings.
-# v9.15 only: the test is not instantiated for Xpress before.
+# math_opt MIP solution-hint tests: replace regex-based log matching with
+# ordered literal substrings. The Windows dump showed the access violation in
+# re2.dll while matching the captured Xpress log.
+# The shared test was added in v9.15.
 if newer_than_v9_15:
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.h',
+        '#include <string>\n',
+        '#include <string>\n#include <vector>\n'))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.h',
+        '''                         std::optional<SolveParameters> two_hint_params,
+                         std::string hint_accepted_message_regex)
+      : solver_type(solver_type),
+        single_hint_params(single_hint_params),
+        two_hint_params(two_hint_params),
+        hint_accepted_message_regex(hint_accepted_message_regex) {}
+''',
+        '''                         std::optional<SolveParameters> two_hint_params,
+                         std::vector<std::string> hint_accepted_message_parts)
+      : solver_type(solver_type),
+        single_hint_params(single_hint_params),
+        two_hint_params(two_hint_params),
+        hint_accepted_message_parts(hint_accepted_message_parts) {}
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.h',
+        '''  // A testing::ContainsRegex-compatible regex for the expected hint-acceptance
+  // message. see http://go/gunitadvanced#regular-expression-syntax)
+  std::string hint_accepted_message_regex;
+''',
+        '''  // Ordered substrings expected in the hint-acceptance message on a single
+  // line. The test uses simple string matching rather than regex matching.
+  std::vector<std::string> hint_accepted_message_parts;
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.h',
+        '''  const std::string& HintAcceptedMessageRegex() const {
+    return GetParam().hint_accepted_message_regex;
+  }
+''',
+        '''  const std::vector<std::string>& HintAcceptedMessageParts() const {
+    return GetParam().hint_accepted_message_parts;
+  }
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.cc',
+        '''std::string PrintParams(const std::optional<SolveParameters>& params) {
+  return params.has_value() ? ProtobufShortDebugString(params->Proto())
+                            : "nullopt";
+}
+
+}  // namespace
+''',
+        '''std::string PrintParams(const std::optional<SolveParameters>& params) {
+  return params.has_value() ? ProtobufShortDebugString(params->Proto())
+                            : "nullopt";
+}
+
+bool ContainsSubstringsInOrderOnSameLine(
+    const std::string& text, const std::vector<std::string>& parts) {
+  for (std::size_t line_begin = 0; line_begin <= text.size();) {
+    std::size_t line_end = text.find('\\n', line_begin);
+    if (line_end == std::string::npos) line_end = text.size();
+
+    std::size_t search_from = line_begin;
+    bool found_all_parts = true;
+    for (const std::string& part : parts) {
+      const std::size_t position = text.find(part, search_from);
+      if (position == std::string::npos || position + part.size() > line_end) {
+        found_all_parts = false;
+        break;
+      }
+      search_from = position + part.size();
+    }
+    if (found_all_parts) return true;
+    if (line_end == text.size()) break;
+    line_begin = line_end + 1;
+  }
+  return false;
+}
+
+}  // namespace
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.cc',
+        '''  out << "{ solver_type: " << params.solver_type
+      << " single_hint_params: " << PrintParams(params.single_hint_params)
+      << " two_hint_params: " << PrintParams(params.two_hint_params)
+      << ", hint_message_regex: " << params.hint_accepted_message_regex << " }";
+  return out;
+''',
+        '''  out << "{ solver_type: " << params.solver_type
+      << " single_hint_params: " << PrintParams(params.single_hint_params)
+      << " two_hint_params: " << PrintParams(params.two_hint_params)
+      << ", hint_message_parts: [";
+  for (std::size_t i = 0; i < params.hint_accepted_message_parts.size(); ++i) {
+    if (i > 0) out << ", ";
+    out << '"' << params.hint_accepted_message_parts[i] << '"';
+  }
+  out << "] }";
+  return out;
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.cc',
+        '  EXPECT_THAT(log.str(), testing::ContainsRegex(HintAcceptedMessageRegex()));',
+        '''  const std::string log_output = log.str();
+  EXPECT_TRUE(ContainsSubstringsInOrderOnSameLine(log_output,
+                                                  HintAcceptedMessageParts()))
+      << "Log output:\\n"
+      << log_output;'''))
     replacements.append(Addition(
         Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'xpress_solver_test.cc',
         '"User solution (.*) stored"',
-        '"User solution .* stored"'))
+        '{"User solution ", " stored"}'))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'gscip_solver_test.cc',
+        '''  std::string hint_message_regex =
+      "feasible solution found by completesol heuristic";
+
+  return SolutionHintTestParams(SolverType::kGscip, single_hint_params,
+                                two_hint_params, hint_message_regex);
+''',
+        '''  std::vector<std::string> hint_message_parts = {
+      "feasible solution found by completesol heuristic"};
+
+  return SolutionHintTestParams(SolverType::kGscip, single_hint_params,
+                                two_hint_params, hint_message_parts);
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'highs_solver_test.cc',
+        '''  std::string hint_message_regex =
+      "Attempting to find feasible solution by "
+      "solving MIP for user-supplied values of";
+  return SolutionHintTestParams(SolverType::kHighs, solve_params, std::nullopt,
+                                hint_message_regex);
+''',
+        '''  std::vector<std::string> hint_message_parts = {
+      "Attempting to find feasible solution by "
+      "solving MIP for user-supplied values of"};
+  return SolutionHintTestParams(SolverType::kHighs, solve_params, std::nullopt,
+                                hint_message_parts);
+'''))
+    replacements.append(Addition(
+        Path.cwd() / 'ortools' / 'math_opt' / 'solvers' / 'cp_sat_solver_test.cc',
+        '''  // Matches "best:", "next:" and "hint" appearing in the same line
+  std::string hint_message_regex = "best:.*next:.*hint";
+  return SolutionHintTestParams(SolverType::kCpSat, solve_params, std::nullopt,
+                                hint_message_regex);
+''',
+        '''  // Matches "best:", "next:" and "hint" appearing in the same line.
+  const std::vector<std::string> hint_message_parts = {
+      "best:", "next:", "hint"};
+  return SolutionHintTestParams(SolverType::kCpSat, solve_params, std::nullopt,
+                                hint_message_parts);
+'''))
 
 # math_opt elemental python bindings: MSVC fails to resolve the type aliases
 # (AttrType, ValueType, Key) declared in the body of the attribute
