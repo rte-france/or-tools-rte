@@ -148,12 +148,54 @@ jobs:
           path: ${{ github.workspace }}/tests_not_xpress_logs.txt
 
       - name: Tests xpress
+        id: xpress_tests
         if: ${{ matrix.cmake.config == 'Release' }}
         working-directory: ./build/
         run: |
           $env:XPRESSDIR
           Get-ChildItem -Path $env:XPRESSDIR
           ctest -V -C ${{ matrix.cmake.config }} --output-on-failure -R "_xpress"
+
+      - name: Rerun failing Xpress solution-hint test with native crash dumps enabled
+        id: xpress_diagnostic
+        if: ${{ !cancelled() && steps.xpress_tests.outcome == 'failure' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dumpDir = Join-Path $env:GITHUB_WORKSPACE "xpress-crash-dumps"
+          New-Item -ItemType Directory -Path $dumpDir -Force | Out-Null
+
+          $werKey = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\math_opt_solvers_xpress_solver_test.exe"
+          try {
+            New-Item -Path $werKey -Force | Out-Null
+            New-ItemProperty -Path $werKey -Name DumpFolder -PropertyType ExpandString -Value $dumpDir -Force | Out-Null
+            New-ItemProperty -Path $werKey -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
+            New-ItemProperty -Path $werKey -Name DumpCount -PropertyType DWord -Value 5 -Force | Out-Null
+          } catch {
+            Write-Warning "Could not enable Windows Error Reporting dumps: $_"
+          }
+
+          $testExe = Get-ChildItem -Path build -Recurse -Filter "math_opt_solvers_xpress_solver_test.exe" |
+            Select-Object -First 1
+          if ($null -eq $testExe) {
+            throw "Could not find math_opt_solvers_xpress_solver_test.exe under build/"
+          }
+          Write-Host "Rerunning $($testExe.FullName) with GoogleTest SEH catching disabled"
+          & $testExe.FullName `
+            "--gtest_filter=XpressMipSolutionHintTest/MipSolutionHintTest.SingleHintTest/0" `
+            "--gtest_catch_exceptions=0"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Diagnostic test exited with code $LASTEXITCODE"
+          }
+
+      - name: Upload Xpress native crash dumps
+        if: ${{ always() && steps.xpress_diagnostic.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: xpress-windows-crash-dumps
+          path: ${{ github.workspace }}/xpress-crash-dumps/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Tests sirius
         if: ${{ matrix.cmake.config == 'Release' }}
