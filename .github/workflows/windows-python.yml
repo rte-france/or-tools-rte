@@ -9,6 +9,12 @@ on:
         required: true
         default: 'main'
         type: string
+      python_version:
+        description: 'Python version to build (all for the full matrix)'
+        required: false
+        default: 'all'
+        type: choice
+        options: ['all', '3.10', '3.11', '3.12', '3.13']
   workflow_call:
     inputs:
       rtefrance_ortools_branch:
@@ -32,12 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: [
-          { version: "3.10", dir: Python310 },
-          { version: "3.11", dir: Python311 },
-          { version: "3.12", dir: Python312 },
-          { version: "3.13", dir: Python313 }
-        ]
+        python: ${{ fromJSON(inputs.python_version == '3.10' && '[{"version":"3.10","dir":"Python310"}]' || inputs.python_version == '3.11' && '[{"version":"3.11","dir":"Python311"}]' || inputs.python_version == '3.12' && '[{"version":"3.12","dir":"Python312"}]' || inputs.python_version == '3.13' && '[{"version":"3.13","dir":"Python313"}]' || '[{"version":"3.10","dir":"Python310"},{"version":"3.11","dir":"Python311"},{"version":"3.12","dir":"Python312"},{"version":"3.13","dir":"Python313"}]') }}
     steps:
       - name: set or-tools repo vars if release
         if: ${{ env.RELEASE_CREATED == 'true' }}
@@ -144,14 +145,13 @@ jobs:
           $dumpDir = Join-Path $env:GITHUB_WORKSPACE "xpress-crash-dumps"
           New-Item -ItemType Directory -Path $dumpDir -Force | Out-Null
 
-          $werKey = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\math_opt_solvers_xpress_solver_test.exe"
-          try {
-            New-Item -Path $werKey -Force | Out-Null
-            New-ItemProperty -Path $werKey -Name DumpFolder -PropertyType ExpandString -Value $dumpDir -Force | Out-Null
-            New-ItemProperty -Path $werKey -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
-            New-ItemProperty -Path $werKey -Name DumpCount -PropertyType DWord -Value 5 -Force | Out-Null
-          } catch {
-            Write-Warning "Could not enable Windows Error Reporting dumps: $_"
+          $procDumpZip = Join-Path $env:RUNNER_TEMP "procdump.zip"
+          $procDumpDir = Join-Path $env:RUNNER_TEMP "procdump"
+          Invoke-WebRequest -Uri "https://download.sysinternals.com/files/Procdump.zip" -OutFile $procDumpZip
+          Expand-Archive -Path $procDumpZip -DestinationPath $procDumpDir -Force
+          $procDump = Join-Path $procDumpDir "procdump64.exe"
+          if (-not (Test-Path $procDump)) {
+            $procDump = Join-Path $procDumpDir "procdump.exe"
           }
 
           $testExe = Get-ChildItem -Path build -Recurse -Filter "math_opt_solvers_xpress_solver_test.exe" |
@@ -159,13 +159,14 @@ jobs:
           if ($null -eq $testExe) {
             throw "Could not find math_opt_solvers_xpress_solver_test.exe under build/"
           }
-          Write-Host "Rerunning $($testExe.FullName) with GoogleTest SEH catching disabled"
-          & $testExe.FullName `
+          Write-Host "Capturing the unhandled exception from $($testExe.FullName) with ProcDump"
+          & $procDump -accepteula -e -ma -x $dumpDir $testExe.FullName `
             "--gtest_filter=XpressMipSolutionHintTest/MipSolutionHintTest.SingleHintTest/0" `
             "--gtest_catch_exceptions=0"
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "Diagnostic test exited with code $LASTEXITCODE"
+            Write-Host "ProcDump exited with code $LASTEXITCODE"
           }
+          Get-ChildItem -Path $dumpDir -Force
 
       - name: Upload Xpress native crash dumps
         if: ${{ always() && steps.xpress_diagnostic.outcome != 'skipped' }}
