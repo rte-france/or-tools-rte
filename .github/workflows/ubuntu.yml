@@ -8,15 +8,21 @@ on:
         description: 'rte-france/or-tools branch name'
         required: true
         default: 'main'
-  release:
-    types: [ created ]
+        type: string
+  workflow_call:
+    inputs:
+      rtefrance_ortools_branch:
+        description: 'rte-france/or-tools branch name'
+        required: true
+        default: 'main'
+        type: string
 
 env:
   GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   build:
-    name: ${{ matrix.os }} shrd=${{ matrix.cmake.shared }} sirius=${{ matrix.sirius }} java=${{ matrix.cmake.java }} dotnet=${{ matrix.cmake.dotnet }} python=${{ matrix.cmake.python }}-${{ matrix.cmake.python-version }}
+    name: ${{ matrix.os }} shrd=${{ matrix.cmake.shared }} sirius=${{ matrix.cmake.sirius }} java=${{ matrix.cmake.java }} dotnet=${{ matrix.cmake.dotnet }} python=${{ matrix.cmake.python }}-${{ matrix.cmake.python-version }}
     runs-on: ${{ matrix.os }}
     env:
       XPRESSDIR: ${{ github.workspace }}/xpressmp
@@ -25,18 +31,18 @@ jobs:
       SIRIUS_INSTALL_DIR: ${{ github.workspace }}/sirius_install
       SIRIUS: ${{ github.workspace }}/sirius_install/bin
       RELEASE_CREATED: ${{ github.event_name == 'release' && github.event.action == 'created' }}
+      CCACHE_COMPILERCHECK: content
     strategy:
       fail-fast: false
       matrix:
         os: ["ubuntu-22.04"]
         cmake: [
-          { shared: OFF, java: OFF, dotnet: OFF, python: OFF, python-version: "3.8",  publish-cxx-or: ON },
-          { shared: ON,  java: ON,  dotnet: ON,  python: OFF, python-version: "3.8",  publish-cxx-or: ON },
-          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.8",  publish-cxx-or: OFF },
-          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.9",  publish-cxx-or: OFF },
-          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.10", publish-cxx-or: OFF },
+          { shared: OFF, java: OFF, dotnet: OFF, python: OFF, python-version: "3.10",  publish-cxx-or: ON, sirius: ON },
+          { shared: ON,  java: ON, dotnet: ON, python: ON,  python-version: "3.10", publish-cxx-or: ON, sirius: OFF },
+          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.11", publish-cxx-or: OFF, sirius: OFF },
+          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.12", publish-cxx-or: OFF, sirius: OFF },
+          { shared: ON,  java: OFF, dotnet: OFF, python: ON,  python-version: "3.13", publish-cxx-or: OFF, sirius: OFF }
         ]
-        sirius: [ON, OFF]
         sirius-release-tag: [antares-integration-v1.8]
     steps:
       - name: Checkout this repository
@@ -66,12 +72,12 @@ jobs:
           echo "OR_REPO=$OR_REPO" >> $GITHUB_ENV
           echo "OR_REF=$OR_REF" >> $GITHUB_ENV
 
-      - name: Install GCC10 and others
+      - name: Install GCC11 and others
         shell: bash
-        run:  |
+        run: |
           sudo apt update
-          sudo apt install gcc-10 g++-10
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-10 110 --slave /usr/bin/g++ g++ /usr/bin/g++-10 --slave /usr/bin/gcov gcov /usr/bin/gcov-10
+          sudo apt install gcc-11 g++-11
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-11 110 --slave /usr/bin/g++ g++ /usr/bin/g++-11 --slave /usr/bin/gcov gcov /usr/bin/gcov-11
           sudo apt install -yq build-essential lsb-release zlib1g-dev
 
       - name: Swig install
@@ -97,16 +103,19 @@ jobs:
       - name: Set-up Xpress with pip for Ubuntu
         shell: bash
         run: |
-          python -m pip install "xpress==9.2.7"
+          python -m pip install "xpress==9.6.2"
           echo ${{ env.pythonLocation }}
-          XPRESS_DIR=${{ env.pythonLocation }}/lib/python${{ matrix.cmake.python-version }}/site-packages/xpress
+          # Since xpress 9.6 the libs and the community license live in two different
+          # wheels: the shared libs in 'xpresslibs' and the community license in 'xpress'.
+          SITE_PACKAGES=${{ env.pythonLocation }}/lib/python${{ matrix.cmake.python-version }}/site-packages
+          XPRESS_DIR=$SITE_PACKAGES/xpresslibs
           echo "XPRESSDIR=$XPRESS_DIR" >> $GITHUB_ENV
-          echo "XPAUTH_PATH=$XPRESS_DIR/license/community-xpauth.xpr" >> $GITHUB_ENV
+          echo "XPAUTH_PATH=$SITE_PACKAGES/xpress/license/community-xpauth.xpr" >> $GITHUB_ENV
           echo "Create symbolic link for XPRESS library file because it is missing in the Python installation"
-          ln -s $XPRESS_DIR/lib/libxprs.so.42 $XPRESS_DIR/lib/libxprs.so
+          ln -s $XPRESS_DIR/lib/libxprs.so.45 $XPRESS_DIR/lib/libxprs.so
 
       - name: Download Sirius
-        if: ${{ matrix.sirius == 'ON' }}
+        if: ${{ matrix.cmake.sirius == 'ON' }}
         shell: bash
         run: |
           zipfile=${{ matrix.os }}_sirius-solver.zip
@@ -117,10 +126,10 @@ jobs:
           echo "SIRIUS_CMAKE_DIR=$PWD/sirius_install/cmake" >> $GITHUB_ENV
 
       - name: ccache
-        if: ${{ startsWith(matrix.os, 'ubuntu') }}
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ${{ matrix.os }}-${{ matrix.cmake.shared }}-${{ matrix.sirius }}-${{ matrix.cmake.dotnet }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}-${{ matrix.cmake.python-version }}
+          key: ubuntu-v1-${{ matrix.os }}-${{ matrix.cmake.shared }}-${{ matrix.cmake.sirius }}-${{ matrix.cmake.dotnet }}-${{ matrix.cmake.java }}-${{ matrix.cmake.python }}-${{ matrix.cmake.python-version }}
+          max-size: 1G
 
       - name: Check cmake
         run: cmake --version
@@ -128,20 +137,26 @@ jobs:
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -Dortools_REPO=${{ env.OR_REPO }}
           -Dortools_REF=${{ env.OR_REF }}
+          -DPython3_EXECUTABLE=${{ env.pythonLocation }}/bin/python3
           -DBUILD_SHARED_LIBS=${{ matrix.cmake.shared }}
           -DBUILD_PYTHON=${{ matrix.cmake.python }}
           -DBUILD_JAVA=${{ matrix.cmake.java }}
           -DBUILD_DOTNET=${{ matrix.cmake.dotnet }}
           -DBUILD_EXAMPLES=${{ env.RELEASE_CREATED == 'true' && 'OFF' || 'ON' }}
           -DBUILD_DEPS=ON
-          -DUSE_SIRIUS=${{ matrix.sirius }}
+          -DUSE_SIRIUS=${{ matrix.cmake.sirius }}
           -Dsirius_solver_DIR="${{ env.SIRIUS_CMAKE_DIR }}"
-          -DBUILD_SAMPLES=OFF
+          -DBUILD_TESTING=ON
+          -DBUILD_SAMPLES=ON
+          -DBUILD_CXX_SAMPLES=ON
           -DCMAKE_INSTALL_PREFIX="build/install"
           -DUSE_HIGHS=ON
           -DUSE_PDLP=ON
+          -DUSE_XPRESS=ON
 
       - name: Build OR-Tools Linux
         run: >
@@ -151,31 +166,39 @@ jobs:
           --target all install -j4
 
       - name: run tests not xpress
-        if: ${{ matrix.cmake.shared == 'ON' && (matrix.cmake.python != 'ON' || matrix.cmake.python-version != '3.8' ) }}
-        working-directory: ./build/
+        if: ${{ matrix.cmake.shared == 'ON' }}
+        env:
+          # Shared build: the python tests run in a venv where the built wheel is
+          # pip-installed. Its extension .so's dynamically link the third-party
+          # shared libs (libGLPK.so.5.0, libhighs.so, libortools.so, absl, protobuf...)
+          # which are only installed under build/install/lib, so expose them to the
+          # dynamic loader or every 'import ortools' fails. sirius_install/lib is
+          # appended (harmless when Sirius is off) so tests built with
+          # USE_SIRIUS=ON can also resolve libsirius_solver.so.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: >
           ctest
+          --test-dir build
           -C Release
           --output-on-failure
           -E "(_xpress|_sirius|python_init_)"
 
       - name: run tests xpress
-        working-directory: ./build/
+        env:
+          # Step-level env replaces the job-level one, so it must carry BOTH
+          # paths: build/install/lib (shared ortools libs) and sirius_install/lib
+          # (libsirius_solver.so, needed by the xpress tests when built with
+          # USE_SIRIUS=ON).
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: >
-          ctest 
-          -V 
-          -C Release 
-          --output-on-failure 
-          -R "_xpress" 
+          ctest -V --test-dir build -C Release --output-on-failure -R "_xpress" 
 
       - name: run tests sirius
-        working-directory: ./build/
+        if: ${{ matrix.cmake.sirius == 'ON' && matrix.cmake.shared == 'ON' }}
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/install/lib:${{ github.workspace }}/sirius_install/lib
         run: >
-          ctest 
-          -V 
-          -C Release 
-          --output-on-failure 
-          -R "sirius"
+          ctest -V --test-dir build -C Release --output-on-failure -R "_sirius"
 
       - name: set name variables
         id: names
@@ -183,7 +206,7 @@ jobs:
         run: |
           SHARED=${{ matrix.cmake.shared }}
           [ $SHARED == "ON" ] && WITH_SHARED="_shared" || WITH_SHARED="_static"
-          SIRIUS=${{ matrix.sirius }}
+          SIRIUS=${{ matrix.cmake.sirius }}
           [ $SIRIUS == "ON" ] && WITH_SIRIUS="_sirius" || WITH_SIRIUS=""
           OS="_${{ matrix.os }}"
           APPENDIX="${OS}${WITH_SIRIUS}"
