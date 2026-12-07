@@ -184,27 +184,6 @@ jobs:
           source /opt/rh/gcc-toolset-11/enable
           cmake --build build --config Release --target all install -j4
 
-      - name: python packaging diagnostics (temporary, remove once solve_interrupter is understood)
-        if: ${{ matrix.cmake.python == 'ON' }}
-        run: |
-          set +e
-          echo "=== dist/ contents ==="
-          ls -la build/_deps/ortools-build/python/dist/
-          echo "=== wheel interrupter/GLPK entries ==="
-          for w in build/_deps/ortools-build/python/dist/*.whl; do
-            echo "--- $w"
-            python3.9 -m zipfile -l "$w" | grep -E "interrupter|GLPK"
-          done
-          echo "=== venv ortools/util/python ==="
-          ls -la build/_deps/ortools-build/python/venv/lib64/python3.9/site-packages/ortools/util/python/
-          echo "=== pip show -f ortools (interrupter) ==="
-          build/_deps/ortools-build/python/venv/bin/pip show -f ortools | grep -i interrupter
-          echo "=== direct import ==="
-          build/_deps/ortools-build/python/venv/bin/python -c "from ortools.util.python import pybind_solve_interrupter_testing; print('IMPORT OK')"
-          # the step must stay green no matter what it reports (set +e only stops
-          # early aborts, the step exit code is still the last command's)
-          exit 0
-
       - name: run tests not xpress
         run: |
           # Containerized job: the workspace is mounted at /__w/... inside the
