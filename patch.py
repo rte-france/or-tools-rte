@@ -779,26 +779,44 @@ void RegisterAttrOperations(
 
 
 # The venv (and on non-UNIX, the python install) consumes the locally built wheel
-# through `pip install --find-links=...`. Without --no-index, modern pip (>= 23)
-# resolves the same version against the package index first: since 9.15.6755 is
-# the official or-tools version published on PyPI, the venv ends up with Google's
+# through `pip install --find-links=...`. Without --no-index, modern pip resolves
+# the same version against the package index first: since 9.15.6755 is the
+# official or-tools version published on PyPI, the venv ends up with Google's
 # PyPI wheel instead of our build (which misses modules added after the release
-# cut, e.g. ortools.util.python.pybind_solve_interrupter_testing).
+# cut, e.g. ortools.util.python.pybind_solve_interrupter_testing). Plain
+# --no-index breaks the dependency resolution (absl-py, numpy, pandas... are
+# only on the index), so the wheel is installed in two steps: first the local
+# wheel as-is (--no-index --no-deps), then a second call where ortools is
+# already satisfied and only its dependencies are resolved from the index.
 if newer_than_v9_15:
     replacements.append(Addition(
         Path.cwd()/'cmake'/'python.cmake',
         '''    COMMAND ${VENV_Python3_EXECUTABLE} -m pip install
       --find-links=${CMAKE_CURRENT_BINARY_DIR}/python/dist ${PYTHON_PROJECT}==${PROJECT_VERSION}${PYTHON_RELEASE}''',
-        '''    COMMAND ${VENV_Python3_EXECUTABLE} -m pip install
-      --no-index
+        '''    # --no-index --no-deps: force the locally built wheel (see above), the
+    # second call resolves its dependencies from the index.
+    COMMAND ${VENV_Python3_EXECUTABLE} -m pip install
+      --no-index --no-deps
+      --find-links=${CMAKE_CURRENT_BINARY_DIR}/python/dist ${PYTHON_PROJECT}==${PROJECT_VERSION}${PYTHON_RELEASE}
+    COMMAND ${VENV_Python3_EXECUTABLE} -m pip install
       --find-links=${CMAKE_CURRENT_BINARY_DIR}/python/dist ${PYTHON_PROJECT}==${PROJECT_VERSION}${PYTHON_RELEASE}'''))
     replacements.append(Addition(
         Path.cwd()/'cmake'/'python-install.cmake.in',
         '''    COMMAND @Python3_EXECUTABLE@ -m pip install
-    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@''',
-        '''    COMMAND @Python3_EXECUTABLE@ -m pip install
-    --no-index
-    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@'''))
+    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@
+  )''',
+        '''    # --no-index --no-deps first (same rationale as cmake/python.cmake):
+    # force the locally built wheel, the second call resolves the
+    # dependencies from the index with ortools already satisfied.
+    COMMAND @Python3_EXECUTABLE@ -m pip install
+    --no-index --no-deps
+    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@
+  )
+  execute_process(
+    WORKING_DIRECTORY @PROJECT_BINARY_DIR@/python
+    COMMAND @Python3_EXECUTABLE@ -m pip install
+    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@
+  )'''))
 
 # run patch
 for a in additions:
