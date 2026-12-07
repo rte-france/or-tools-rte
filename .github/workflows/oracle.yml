@@ -184,17 +184,38 @@ jobs:
           source /opt/rh/gcc-toolset-11/enable
           cmake --build build --config Release --target all install -j4
 
+      - name: python packaging diagnostics (temporary, remove once solve_interrupter is understood)
+        if: ${{ matrix.cmake.python == 'ON' }}
+        run: |
+          set +e
+          echo "=== dist/ contents ==="
+          ls -la build/_deps/ortools-build/python/dist/
+          echo "=== wheel interrupter/GLPK entries ==="
+          for w in build/_deps/ortools-build/python/dist/*.whl; do
+            echo "--- $w"
+            python3.9 -m zipfile -l "$w" | grep -E "interrupter|GLPK"
+          done
+          echo "=== venv ortools/util/python ==="
+          ls -la build/_deps/ortools-build/python/venv/lib64/python3.9/site-packages/ortools/util/python/
+          echo "=== pip show -f ortools (interrupter) ==="
+          build/_deps/ortools-build/python/venv/bin/pip show -f ortools | grep -i interrupter
+          echo "=== direct import ==="
+          build/_deps/ortools-build/python/venv/bin/python -c "from ortools.util.python import pybind_solve_interrupter_testing; print('IMPORT OK')"
+
       - name: run tests not xpress
         run: |
           # Containerized job: the workspace is mounted at /__w/... inside the
           # container, while ${{ github.workspace }} resolves to the host path
           # (/home/runner/work/...), which does not exist in the container. So the
           # loader path must be set at runtime from $PWD.
-          # build/install/lib holds the shared ortools libs (libortools.so,
-          # libGLPK.so, libhighs.so, absl, protobuf...) needed by the python and
-          # java tests; sirius_install/lib is needed by the tests built with
-          # USE_SIRIUS=ON (both entries are harmless when they do not apply).
-          export LD_LIBRARY_PATH="$PWD/build/install/lib:$PWD/sirius_install/lib"
+          # On EL8 CMAKE_INSTALL_LIBDIR is lib64 (not lib as on Debian): the
+          # shared ortools libs (libortools.so, libGLPK.so, libhighs.so, absl,
+          # protobuf...) are installed under build/install/lib64. Needed by the
+          # python tests (import) and by the java tests, whose jar-bundled
+          # libjniortools.so resolves its dependencies through LD_LIBRARY_PATH.
+          # sirius_install/lib is needed by the tests built with USE_SIRIUS=ON
+          # (both extra entries are harmless when they do not apply).
+          export LD_LIBRARY_PATH="$PWD/build/install/lib64:$PWD/build/install/lib:$PWD/sirius_install/lib"
           cd build
           ctest -C Release --output-on-failure  -E "(_xpress|sirius)"
 
@@ -202,14 +223,14 @@ jobs:
         run: |
           # Same runtime LD_LIBRARY_PATH as above: $PWD is the container workspace
           # (/__w/...), ${{ github.workspace }} would be the (nonexistent) host path.
-          export LD_LIBRARY_PATH="$PWD/build/install/lib:$PWD/sirius_install/lib"
+          export LD_LIBRARY_PATH="$PWD/build/install/lib64:$PWD/build/install/lib:$PWD/sirius_install/lib"
           cd build
           ctest -V -C Release --output-on-failure  -R "_xpress"
 
       - name: run test sirius
         if: ${{ matrix.cmake.sirius == 'ON' }}
         run: |
-          export LD_LIBRARY_PATH="$PWD/build/install/lib:$PWD/sirius_install/lib"
+          export LD_LIBRARY_PATH="$PWD/build/install/lib64:$PWD/build/install/lib:$PWD/sirius_install/lib"
           cd build
           ctest -V -C Release --output-on-failure -R "_sirius"
 
