@@ -400,10 +400,9 @@ replacements.append(Addition(
   }
 '''))
 
-# math_opt MIP solution-hint tests: replace regex-based log matching with
-# ordered literal substrings. The Windows dump showed the access violation in
-# re2.dll while matching the captured Xpress log.
-# The shared test was added in v9.15.
+# math_opt MIP solution-hint tests: use ordered literal substrings instead of
+# regex matching for the expected log message. The shared test was added in
+# v9.15.
 if newer_than_v9_15:
     replacements.append(Addition(
         Path.cwd() / 'ortools' / 'math_opt' / 'solver_tests' / 'ip_model_solve_parameters_tests.h',
