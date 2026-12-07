@@ -9,12 +9,6 @@ on:
         required: true
         default: 'main'
         type: string
-      python_version:
-        description: 'Python version to build (all for the full matrix)'
-        required: false
-        default: 'all'
-        type: choice
-        options: ['all', '3.10', '3.11', '3.12', '3.13']
   workflow_call:
     inputs:
       rtefrance_ortools_branch:
@@ -38,7 +32,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ fromJSON(inputs.python_version == '3.10' && '[{"version":"3.10","dir":"Python310"}]' || inputs.python_version == '3.11' && '[{"version":"3.11","dir":"Python311"}]' || inputs.python_version == '3.12' && '[{"version":"3.12","dir":"Python312"}]' || inputs.python_version == '3.13' && '[{"version":"3.13","dir":"Python313"}]' || '[{"version":"3.10","dir":"Python310"},{"version":"3.11","dir":"Python311"},{"version":"3.12","dir":"Python312"},{"version":"3.13","dir":"Python313"}]') }}
+        python: [
+          { version: "3.10", dir: Python310 },
+          { version: "3.11", dir: Python311 },
+          { version: "3.12", dir: Python312 },
+          { version: "3.13", dir: Python313 }
+        ]
     steps:
       - name: set or-tools repo vars if release
         if: ${{ env.RELEASE_CREATED == 'true' }}
@@ -131,51 +130,9 @@ jobs:
           -E "_xpress"
 
       - name: Tests xpress
-        id: xpress_tests
         working-directory: ./build/
         run: |
           ctest -V -C Release --output-on-failure -R "_xpress"
-
-      - name: Rerun failing Xpress solution-hint test with native crash dumps enabled
-        id: xpress_diagnostic
-        if: ${{ !cancelled() && steps.xpress_tests.outcome == 'failure' }}
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $dumpDir = Join-Path $env:GITHUB_WORKSPACE "xpress-crash-dumps"
-          New-Item -ItemType Directory -Path $dumpDir -Force | Out-Null
-
-          $procDumpZip = Join-Path $env:RUNNER_TEMP "procdump.zip"
-          $procDumpDir = Join-Path $env:RUNNER_TEMP "procdump"
-          Invoke-WebRequest -Uri "https://download.sysinternals.com/files/Procdump.zip" -OutFile $procDumpZip
-          Expand-Archive -Path $procDumpZip -DestinationPath $procDumpDir -Force
-          $procDump = Join-Path $procDumpDir "procdump64.exe"
-          if (-not (Test-Path $procDump)) {
-            $procDump = Join-Path $procDumpDir "procdump.exe"
-          }
-
-          $testExe = Get-ChildItem -Path build -Recurse -Filter "math_opt_solvers_xpress_solver_test.exe" |
-            Select-Object -First 1
-          if ($null -eq $testExe) {
-            throw "Could not find math_opt_solvers_xpress_solver_test.exe under build/"
-          }
-          Write-Host "Capturing the unhandled exception from $($testExe.FullName) with ProcDump"
-          & $procDump -accepteula -e -ma -x $dumpDir $testExe.FullName `
-            "--gtest_filter=XpressMipSolutionHintTest/MipSolutionHintTest.SingleHintTest/0" `
-            "--gtest_catch_exceptions=0"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "ProcDump exited with code $LASTEXITCODE"
-          }
-          Get-ChildItem -Path $dumpDir -Force
-
-      - name: Upload Xpress native crash dumps
-        if: ${{ always() && steps.xpress_diagnostic.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: xpress-windows-crash-dumps-py${{ matrix.python.version }}
-          path: ${{ github.workspace }}/xpress-crash-dumps/
-          if-no-files-found: warn
-          retention-days: 7
 
       - name: set name variables
         id: names
