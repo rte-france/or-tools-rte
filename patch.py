@@ -778,6 +778,28 @@ void RegisterAttrOperations(
 '''))
 
 
+# The venv (and on non-UNIX, the python install) consumes the locally built wheel
+# through `pip install --find-links=...`. Without --no-index, modern pip (>= 23)
+# resolves the same version against the package index first: since 9.15.6755 is
+# the official or-tools version published on PyPI, the venv ends up with Google's
+# PyPI wheel instead of our build (which misses modules added after the release
+# cut, e.g. ortools.util.python.pybind_solve_interrupter_testing).
+if newer_than_v9_15:
+    replacements.append(Addition(
+        Path.cwd()/'cmake'/'python.cmake',
+        '''    COMMAND ${VENV_Python3_EXECUTABLE} -m pip install
+      --find-links=${CMAKE_CURRENT_BINARY_DIR}/python/dist ${PYTHON_PROJECT}==${PROJECT_VERSION}${PYTHON_RELEASE}''',
+        '''    COMMAND ${VENV_Python3_EXECUTABLE} -m pip install
+      --no-index
+      --find-links=${CMAKE_CURRENT_BINARY_DIR}/python/dist ${PYTHON_PROJECT}==${PROJECT_VERSION}${PYTHON_RELEASE}'''))
+    replacements.append(Addition(
+        Path.cwd()/'cmake'/'python-install.cmake.in',
+        '''    COMMAND @Python3_EXECUTABLE@ -m pip install
+    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@''',
+        '''    COMMAND @Python3_EXECUTABLE@ -m pip install
+    --no-index
+    --find-links=dist @PYTHON_PROJECT@==@PROJECT_VERSION@@PYTHON_RELEASE@'''))
+
 # run patch
 for a in additions:
     add_in_file(a.filepath, a.search, a.search+a.add)
